@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "checkJs": true,
+    "module": "Node16",
+    "target": "ES2023",
+    "types": [
+      "node"
+    ],
+    "strict": false
+  },
+  "exclude": [
+    "node_modules"
+  ]
+}

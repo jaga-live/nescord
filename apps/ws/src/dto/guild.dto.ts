@@ -1,53 +1,101 @@
+import { GuildChannelDto } from './guild-channel.dto';
+import { GuildMemberDto } from './guild-member.dto';
+import { GuildRoleDto } from './guild-role.dto';
+import { ThreadDto } from './thread.dto';
+
+/** A server. Cached by `bot.guilds`. */
 export class GuildDto {
-  public id: string;
-  public name: string;
-  public description: string;
-  public icon: string;
-  public features: string[];
-  public joinedAt: string;
-  public maxMembers: number;
-  public rulesChannelId: string;
-  public publicUpdatesChannelId: string;
-  public preferredLocale: string;
-  public ownerId: string;
-  public verificationLevel: number;
-  public premiumTier: number;
-  public mfaLevel: number;
-  public afkChannelId: string;
-  public afkTimeout: number;
-  public systemChannelId: string;
-  public systemChannelFlags: number;
-  public defaultMessageNotifications: number;
-  public explicitContentFilter: number;
-  public premiumProgressBarEnabled: boolean;
-  public premiumSubscriptionCount: number;
+  id: string;
+  name: string;
+  description: string | null;
+  icon: string | null;
+  banner: string | null;
+  features: string[];
+  joinedAt: string | null;
+  ownerId: string;
+  preferredLocale: string;
+  memberCount: number | null;
+  maxMembers: number | null;
+  verificationLevel: number;
+  premiumTier: number;
+  premiumSubscriptionCount: number;
+  mfaLevel: number;
+  afkChannelId: string | null;
+  afkTimeout: number;
+  systemChannelId: string | null;
+  systemChannelFlags: number;
+  rulesChannelId: string | null;
+  publicUpdatesChannelId: string | null;
+  defaultMessageNotifications: number;
+  explicitContentFilter: number;
+  unavailable?: boolean;
 
-  constructor(guild: any) {
-    if (!guild) {
-      return;
-    }
-
-    this.id = guild.id;
-    this.name = guild.name;
-    this.description = guild.description;
-    this.icon = guild.icon;
-    this.features = guild.features;
-    this.joinedAt = guild.joined_at;
-    this.maxMembers = guild.max_members;
-    this.rulesChannelId = guild.rules_channel_id;
-    this.publicUpdatesChannelId = guild.public_updates_channel_id;
-    this.preferredLocale = guild.preferred_locale;
-    this.ownerId = guild.owner_id;
-    this.verificationLevel = guild.verification_level;
-    this.premiumTier = guild.premium_tier;
-    this.mfaLevel = guild.mfa_level;
-    this.afkChannelId = guild.afk_channel_id;
-    this.afkTimeout = guild.afk_timeout;
-    this.systemChannelId = guild.system_channel_id;
-    this.systemChannelFlags = guild.system_channel_flags;
-    this.defaultMessageNotifications = guild.default_message_notifications;
-    this.explicitContentFilter = guild.explicit_content_filter;
-    this.premiumProgressBarEnabled = guild.premium_progress_bar_enabled;
-    this.premiumSubscriptionCount = guild.premium_subscription_count;
+  constructor(g: any) {
+    this.id = g.id;
+    this.name = g.name;
+    this.description = g.description ?? null;
+    this.icon = g.icon ?? null;
+    this.banner = g.banner ?? null;
+    this.features = g.features ?? [];
+    this.joinedAt = g.joined_at ?? null;
+    this.ownerId = g.owner_id;
+    this.preferredLocale = g.preferred_locale;
+    this.memberCount = g.member_count ?? null;
+    this.maxMembers = g.max_members ?? null;
+    this.verificationLevel = g.verification_level;
+    this.premiumTier = g.premium_tier;
+    this.premiumSubscriptionCount = g.premium_subscription_count ?? 0;
+    this.mfaLevel = g.mfa_level;
+    this.afkChannelId = g.afk_channel_id ?? null;
+    this.afkTimeout = g.afk_timeout ?? 0;
+    this.systemChannelId = g.system_channel_id ?? null;
+    this.systemChannelFlags = g.system_channel_flags ?? 0;
+    this.rulesChannelId = g.rules_channel_id ?? null;
+    this.publicUpdatesChannelId = g.public_updates_channel_id ?? null;
+    this.defaultMessageNotifications = g.default_message_notifications;
+    this.explicitContentFilter = g.explicit_content_filter;
+    this.unavailable = g.unavailable;
   }
+}
+
+/**
+ * `guildCreate` payload: the guild plus what Discord sends with it. nescord
+ * seeds the channel, role and member caches from it, then caches the guild
+ * without these lists.
+ */
+export class GuildCreateDto extends GuildDto {
+  roles: GuildRoleDto[];
+  channels: GuildChannelDto[];
+  /** Active threads the bot can see. */
+  threads: ThreadDto[];
+  /** Every member in small guilds; online and voice members in large ones. */
+  members: GuildMemberDto[];
+  /** More members than the gateway's large threshold. */
+  large: boolean;
+
+  constructor(g: any) {
+    super(g);
+
+    const withGuild = (x: any) => ({ ...x, guild_id: g.id });
+
+    this.roles = (g.roles ?? []).map(
+      (r: any) => new GuildRoleDto(withGuild(r)),
+    );
+    this.channels = (g.channels ?? []).map(
+      (c: any) => new GuildChannelDto(withGuild(c)),
+    );
+    this.threads = (g.threads ?? []).map(
+      (t: any) => new ThreadDto(withGuild(t)),
+    );
+    this.members = (g.members ?? []).map(
+      (m: any) => new GuildMemberDto(withGuild(m)),
+    );
+    this.large = !!g.large;
+  }
+}
+
+/** `unavailable` is true during a Discord outage; absent means the bot left or was removed. */
+export interface GuildDeleteDto {
+  id: string;
+  unavailable: boolean;
 }

@@ -1,207 +1,176 @@
-# nescord 🚀
+# nescord
 
-Nescord is designed for building highly scalable Discord bots with a microservice architecture. It provides a set of packages that enable horizontal scaling, efficient rate limit handling, and optimized performance for large-scale bot applications.
+Write a Discord bot once. Run it as one process, or split it into gateway, worker and REST services when it grows, without changing your handlers.
 
-> ⚠️ **Warning:** This library is still under development and a stable version is yet to be released.
+> ⚠️ Pre-1.0. APIs may change before the stable release.
 
-## Use Cases 🎯
+## Install
 
-- **Large-scale Discord bots**: Ideal for applications that need to handle many guilds and high event volumes
-- **Load-balanced bot deployments**: Perfect for scenarios requiring horizontal scaling of bot logic
-- **High-availability requirements**: Microservice architecture improves resilience and uptime
-
-## Architecture Overview 🏗️
-
-Nescord uses a microservice architecture designed specifically for high-scale Discord bots, with a strong focus on modularity, performance, and maintainability. Each major responsibility is isolated into its own microservice:
-
-**bot-ws (WebSocket Microservice)**:
-This service is dedicated to handling Discord Gateway events. By keeping it lightweight and free from application logic, it can handle a large number of shards efficiently. Thanks to its simplicity, this service rarely needs to be restarted, which significantly reduces downtime.
-
-**bot-main (Core Bot Logic)**:
-The main application logic—commands, business rules, and feature handling—lives here. Because it doesn't maintain any direct connection to the Discord Gateway, it can be restarted or scaled independently without affecting bot uptime. This separation helps developers deploy updates frequently with minimal disruption.
-
-**bot-rest (REST Microservice)**:
-All REST API interactions with Discord are handled here, including sending messages and managing guild data. This service helps control Discord's rate limits effectively and includes built-in caching to reduce redundant API calls.
-
-## Packages 📦
-
-### @nescord/ws
-
-The WebSocket package manages Discord Gateway connections and events:
-
-- **Purpose**: Receives WebSocket events from Discord and forwards them to the main bot microservice
-- **Architecture**: Should be maintained as a single instance or dedicated microservice
-- **Benefits**: Prevents race conditions while allowing the bot microservice to scale horizontally
-- **Features**:
-
-  - Scalable sharding using hybrid sharding approach
-  - gRPC communication for efficient event transmission
-  - Modular architecture with customizable interfaces
-  - Uses `discord-hybrid-sharding` under the hood.
-
-  <br>
-
-  > Note💡: This package should be used as a standalone microservice and cannot be horizontally scaled.
-
-### @nescord/rest
-
-The REST package handles API interactions with Discord:
-
-- **Purpose**: Manages REST API calls to Discord with built-in rate limit handling
-- **Architecture**: Should be hosted as a separate microservice
-- **Benefits**: Centralizes rate limit handling and provides configurable caching
-- **Features**:
-
-  - Intelligent rate limit handling to prevent API errors
-  - Configurable caching system to reduce API calls
-  - Optimized for high-throughput environments
-  - Uses `@discordeno/rest` under the hood.
-    <br>
-
-  > Note💡: This package should be used as a standalone microservice and cannot be horizontally scaled.
-
-## Installation 💻
+Needs Node.js 22 or newer (26 recommended, see `.nvmrc`).
 
 ```bash
-# Install WebSocket package
-npm install @nescord/ws
-
-# Install REST package
-npm install @nescord/rest
-
+npm install @nescord/core
 ```
 
-## Getting Started 🚀
+`@nescord/core` includes `@nescord/rest` and `@nescord/ws`. Install those alone only if you need just the REST client or just the gateway.
 
-Here's how to set up a scalable Discord bot using Nescord:
+## Ping-pong
 
-### 1. WebSocket Microservice (bot-ws)
+```js
+const { createBot } = require('@nescord/core');
 
-This service handles all Discord gateway connections and events.
+const bot = createBot({ token: process.env.DISCORD_BOT_TOKEN });
 
-> Note💡: This can be implemented as a standalone application or deployed using the provided docker-compose configuration without requiring code modifications.
-
-```typescript
-// bot-ws/index.ts
-import { WsClient } from '@nescord/ws';
-import { GatewayIntentBits } from 'discord.js';
-import { EventType } from '@nescord/ws/lib/enum/event-type.enum';
-
-new WsClient({
-  token: 'YOUR_DISCORD_BOT_TOKEN',
-  gRPCHost: 'bot-main:5000', // Address where bot-main is listening
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-  ],
-  shardsPerCluster: 2,
-  events: [
-    EventType.MessageCreate,
-    EventType.GuildCreate,
-    EventType.MessageReactionAdd,
-  ], // Use '*' for all events.
+bot.on('messageCreate', async (message) => {
+  if (message.content === '!ping') await bot.messages.reply(message, 'pong');
 });
+
+bot.start();
 ```
 
-This above code will start listening for the events from the Discord gateway and forward them to the bot-main microservice via gRPC.
+## One process or split services
 
-Visit detailed documentation - [@nescord/ws](https://github.com/jaga-live/nescord/blob/main/apps/ws/README.md)
+`NESCORD_ROLE` (or the `role` option) picks what a process runs. The bot code stays the same.
 
-### 2. REST Microservice (bot-rest)
+| Role | Runs | Scale |
+|---|---|---|
+| `all` (default) | gateway, handlers and REST in one process | one process |
+| `gateway` | Discord gateway; forwards events to workers over HTTP | one |
+| `worker` | receives events, runs your handlers | as many as you need |
+| `rest` | REST proxy that owns the Discord rate limits for every worker | one |
 
-This service handles all REST API interactions with Discord with built-in rate limit handling and configurable caching.
+```
+Discord gateway ──► gateway ──HTTP POST /events──► worker(s) ──HTTP──► rest ──► Discord REST
+```
 
-```typescript
-// bot-rest/index.ts
-import { RestServer } from '@nescord/rest';
+Split settings go under `split`:
 
-new RestServer({
-  token: 'YOUR_DISCORD_BOT_TOKEN',
-  port: 6000,
-  cache: {
-    enabled: true,
-    ttl: 60000,
+```js
+createBot({
+  token,
+  split: {
+    workerUrl: 'http://workers:3000/events', // gateway role
+    workerPort: 3000,                        // worker role
+    restUrl: 'http://rest:8080',             // worker role
+    restPort: 8080,                          // rest role
+    secret: process.env.NESCORD_SECRET,      // every split role
   },
 });
 ```
 
-The above code will start a REST server that handles all API interactions requested from the bot-main microservice and forwards them to Discord.
+- **Secret:** the `gateway`, `worker` and `rest` roles refuse to start without `split.secret` (or `NESCORD_SECRET`). Use the same long random value on every service; the worker and the REST proxy reject calls that don't carry it. Keep these ports on a private network as well.
+- **Scaling workers:** `workerUrl` is one address. Put your load balancer or service there and run as many worker replicas behind it as you need; how you scale and roll them out is up to you. Workers keep no state of their own, so use a shared cache store once you run more than one.
+- **No queue on the worker:** every event's handlers start as soon as it arrives, after the cache update for that event. A slow handler never holds up other events, and two events for the same guild can overlap, as with any event emitter.
+- **Retries:** the gateway sends events in batches and retries a failed batch with exponential backoff (4 retries, 0.2 s up to 2 s), then drops it and counts it. While requests are in flight it buffers at most 20,000 packets, so a worker outage cannot run the gateway out of memory.
+- **Rate limits:** `@discordjs/rest` queues per route and waits out 429s, but only within one process. The `rest` role gives every worker one shared limiter.
 
-Visit detailed documentation - [@nescord/rest](https://github.com/jaga-live/nescord/blob/main/apps/rest/README.md)
+## Resources
 
-### 3. Main Bot Microservice (bot-main)
+Reads are cache-first; mutations call Discord and update the cache.
 
-This service contains your bot's business logic and can be horizontally scaled.
+| Resource | Query | Mutation |
+|---|---|---|
+| `bot.guilds` | `get` | `edit`, `leave` |
+| `bot.channels` | `get`, `list` | `create`, `edit`, `delete` |
+| `bot.roles` | `list`, `get` | `create`, `edit`, `delete` |
+| `bot.members` | `get`, `list`, `search` | `edit`, `timeout`, `addRole`, `removeRole`, `kick`, `ban`, `unban` |
+| `bot.users` | `get`, `me` | `dm` |
+| `bot.messages` | `get`, `list` | `send`, `reply`, `edit`, `delete`, `react` |
 
-```typescript
-// bot-main/index.ts
-import { WsListener } from '@nescord/ws';
-import { RestClient } from '@nescord/rest';
+`get(..., { force: true })` skips the cache; `{ cacheOnly: true }` never calls Discord. A 404 resolves to `null`. Lists (`channels.list`, `members.list`, `members.search`, `messages.list`) always ask Discord and cache each result. Messages block mentions unless you set `allowed_mentions`. For anything else, use `bot.rest` (typed services returning `discord-api-types` objects) or `bot.rest.request(method, route, options)`.
 
-// Set up the WebSocket listener
-const listener = new WsListener({
-  gRPCHost: '0.0.0.0:5000',
+### How the cache fills
+
+Events update the cache before your handlers run, so a handler already sees the new state:
+
+| Event | Cache |
+|---|---|
+| `guildCreate` | guild, its channels, its roles, the members Discord sends, their users |
+| `guildUpdate` / `guildDelete` | guild updated / guild, roles and members removed (an outage keeps them) |
+| `channelCreate`, `channelUpdate` / `channelDelete`, `threadDelete` | channel stored / removed |
+| `roleCreate`, `roleUpdate`, `roleDelete` | the guild's role list is removed and reloads on the next read |
+| `guildMemberAdd`, `guildMemberUpdate`, `guildMembersChunk`, `voiceStateUpdate` | member and user stored |
+| `guildMemberRemove`, `guildBanAdd` | member removed |
+| `messageCreate` | message, author and the author's member stored |
+| `messageUpdate`, `messageDelete`, `messageDeleteBulk` | message removed (updates can be partial) |
+| `interactionCreate` | the invoking member or user, and resolved users and members |
+| `userUpdate` | user stored |
+
+These events are always forwarded, even when `events` leaves them out.
+
+### Editing the cache yourself
+
+Every resource has `remember`, `forget` and `clear`. They only touch the cache, never Discord:
+
+```js
+const member = await bot.members.get(guildId, userId);
+
+await bot.members.remember({ ...member, nick: 'cached nick' }); // write
+await bot.members.forget(guildId, userId);                      // remove one
+await bot.members.clear();                                      // remove all members
+await bot.roles.remember(guildId, roles);                       // roles are one list per guild
+```
+
+`bot.<resource>.store` is the raw `CacheStore` when you need more.
+
+## Commands
+
+One definition works as a slash command and a text command. Put each in a file and point the bot at the folder:
+
+```js
+// commands/ping.js
+const { command } = require('@nescord/core');
+
+module.exports = command({
+  name: 'ping',
+  description: 'Check the bot is alive',
+  run: (ctx) => ctx.reply('pong'),
 });
+```
 
-// Set up the REST client
-const rest = new RestClient({
-  token: 'YOUR_DISCORD_BOT_TOKEN',
+```js
+createBot({ token, commands: { path: path.join(__dirname, 'commands'), text: { prefix: '!' } } });
+```
+
+Options are typed from the definition, subcommands live in `commands/<name>/index.js`, and permissions are checked for both kinds. Slash commands register on start when `NESCORD_COMMANDS_SYNC=global` (or `guild:<id>`); only the process running shard 0 does it, and only when something changed. See [docs/COMMANDS.md](./docs/COMMANDS.md).
+
+## Cache limits per resource
+
+```js
+createBot({
+  token,
   cache: {
-    enabled: true,
-    ttl: 60000, // Cache TTL in milliseconds
+    resources: {
+      member: { ttl: '5m', max: 50_000 },
+      message: { ttl: '10m', max: 5_000 },
+      user: { max: 0 }, // no caching for users
+    },
   },
 });
-
-// Handle events from the WebSocket microservice
-listener.on('messageCreate', async (message) => {
-  if (message.content === '!ping') {
-    // Use REST client to send a response
-    await rest.createMessage(message.channel.id, {
-      content: 'Pong!',
-    });
-  }
-});
-
-// Handle other events
-listener.on('guildCreate', (guild) => {
-  console.log(`Bot joined a new guild: ${guild.name}`);
-});
 ```
 
-The above code WsListener acts as a listener for the events received from the bot-ws microservice and RestClient acts as a client for making rest calls to the bot-rest microservice.
+| Resource | Default TTL | Default max entries |
+|---|---|---|
+| guild | 1h | 10,000 |
+| channel | 1h | 50,000 |
+| role | 1h | 10,000 (one list per guild) |
+| member | 10m | 100,000 |
+| user | 1h | 100,000 |
+| message | 10m | 10,000 |
 
-### Docker Compose Example
+Each resource gets its own store, so a burst of messages never evicts guilds. The default store is in memory (LRU). Other stores implement `CacheStore` and pass `runCacheStoreConformance`; Redis and MongoDB stores are next.
 
-Alternatively, you can use the provided docker-compose configuration for bot-ws and bot-rest microservices which are ready to be deployed.
+## Example
 
-```yaml
-version: '3.8'
+[`examples/bot`](./examples/bot): `npm start` runs the monolith; `npm run start:split` runs rest, worker and gateway locally.
 
-services:
-  nescord-ws:
-    image: jagalive/nescord-ws:latest
-    container_name: nescord-ws # Replace with your bot name if needed
+## Develop
 
-    # Option 1: Use .env file in same folder Or inline environment variables
-    environment:
-      - DISCORD_BOT_TOKEN=your_bot_token
-      - GRPC_HOST=bot-main:5000
-      - DISCORD_INTENTS=1,2 # comma separated list of GatewayIntentBits (discord.js)
-
-
-    # Option 2: Use .env file in same folder
-    # env_file:
-    #   - .env
+```bash
+npm run build
+npm test
 ```
 
-## Documentation 📖
+## License
 
-For detailed documentation on each package:
-
-- [@nescord/ws documentation](https://github.com/jaga-live/nescord/blob/main/apps/ws/README.md)
-- [@nescord/rest documentation](https://github.com/jaga-live/nescord/blob/main/apps/rest/README.md)
-
-## Contributing 🤝
-
-Contributions are welcome! Please fork the repository and submit a pull request.
+Apache-2.0

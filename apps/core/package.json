@@ -1,0 +1,61 @@
+{
+  "name": "@nescord/core",
+  "version": "1.0.0-beta.1",
+  "description": "Build Discord bots that run as one process or as gateway, worker and REST services",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "scripts": {
+    "pack": "npm run build && npm pack",
+    "build": "node -e \"require('fs').rmSync('lib',{recursive:true,force:true})\" && tsc",
+    "test": "npm run build && node --test \"lib/**/*.test.js\""
+  },
+  "keywords": [
+    "discord",
+    "discord-bot",
+    "framework",
+    "sharding",
+    "microservices",
+    "slash-commands",
+    "nescord"
+  ],
+  "author": "Jaga",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jaga-live/nescord.git",
+    "directory": "apps/core"
+  },
+  "bugs": {
+    "url": "https://github.com/jaga-live/nescord/issues"
+  },
+  "homepage": "https://github.com/jaga-live/nescord#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "commonjs",
+  "files": [
+    "lib/**/*",
+    "!lib/**/*.test.*",
+    "CHANGELOG.md",
+    "LICENSE",
+    "package.json",
+    "README.md"
+  ],
+  "dependencies": {
+    "@nescord/rest": "^1.0.0",
+    "@nescord/ws": "^1.0.0-beta.12",
+    "discord-api-types": "^0.38.58"
+  },
+  "peerDependencies": {
+    "@types/node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "typescript": "^6.0.3"
+  },
+  "peerDependenciesMeta": {
+    "@types/node": {
+      "optional": true
+    }
+  }
+}

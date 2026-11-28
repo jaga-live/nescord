@@ -1,43 +1,65 @@
 {
   "name": "nescord",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Scalable Discord bot microservices framework",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "examples/*"
+  ],
   "scripts": {
-    "pack:rest": "cd ./apps/rest && npm run pack",
-    "pack:ws": "cd ./apps/ws && npm run pack",
-    "build:rest-proto": "npx proto-loader-gen-types --grpcLib=@grpc/grpc-js --outDir=./apps/rest/src/proto/ ./apps/rest/src/proto/nescord-rest.proto -y",
-    "build:ws-proto": "npx proto-loader-gen-types --grpcLib=@grpc/grpc-js --outDir=./apps/ws/src/proto/ ./apps/ws/src/proto/ws.proto -y",
-    "lint": "eslint . --ext .ts"
+    "build:rest": "npm --prefix ./apps/rest run build",
+    "build:ws": "npm --prefix ./apps/ws run build",
+    "build:core": "npm --prefix ./apps/core run build",
+    "build": "npm run build:rest && npm run build:ws && npm run build:core",
+    "pack:rest": "npm --prefix ./apps/rest run pack",
+    "pack:ws": "npm --prefix ./apps/ws run pack",
+    "pack:core": "npm --prefix ./apps/core run pack",
+    "lint": "eslint .",
+    "start": "npm start --workspace=examples/bot",
+    "test": "npm run build && node --test \"apps/ws/lib/**/*.test.js\" && npm test --prefix ./apps/core",
+    "start:split": "concurrently -n rest,worker,gateway \"npm run start:rest --workspace=examples/bot\" \"npm run start:worker --workspace=examples/bot\" \"npm run start:gateway --workspace=examples/bot\"",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write ."
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jaga-live/nescord.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "discord",
+    "discord-bot",
+    "framework",
+    "sharding",
+    "microservices"
+  ],
+  "author": "Jaga",
+  "license": "Apache-2.0",
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/jaga-live/nescord/issues"
   },
   "homepage": "https://github.com/jaga-live/nescord#readme",
-  "dependencies": {
-    "@discordeno/rest": "^21.0.0",
-    "@discordjs/core": "^2.1.0",
+  "devDependencies": {
     "@discordjs/rest": "^2.5.0",
     "@discordjs/ws": "^2.0.2",
-    "@grpc/grpc-js": "^1.12.6",
-    "@grpc/proto-loader": "^0.7.13",
+    "@stylistic/eslint-plugin": "^5.10.0",
     "@types/node": "^22.13.9",
-    "discord-hybrid-sharding": "^3.0.1",
-    "keyv": "^5.5.3",
-    "reflect-metadata": "^0.2.2"
-  },
-  "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^8.31.1",
-    "@typescript-eslint/parser": "^8.31.1",
+    "@typescript-eslint/eslint-plugin": "^8.72.2",
+    "@typescript-eslint/parser": "^8.72.2",
+    "concurrently": "^8.2.2",
     "eslint": "^9.26.0",
-    "sonar-scanner": "^3.1.0"
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-prettier": "^5.5.7",
+    "prettier": "^3.9.10",
+    "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.1"
+    }
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

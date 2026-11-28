@@ -1,41 +1,64 @@
-// eslint.config.mjs
-import eslintPluginTs from '@typescript-eslint/eslint-plugin';
-import parserTs from '@typescript-eslint/parser';
+import stylistic from '@stylistic/eslint-plugin';
+import tsPlugin from '@typescript-eslint/eslint-plugin';
+import tsParser from '@typescript-eslint/parser';
+import prettierRecommended from 'eslint-plugin-prettier/recommended';
+import globals from 'globals';
 
 export default [
-  // Ignore all files in proto folders
   {
-    ignores: [
-      '**/proto/**/*.ts',
-      '**/proto/**/*.js',
-      '**/proto/**/*.d.ts',
-      '**/lib/**/*.d.ts', // Also ignore declaration files in lib folders
-    ],
+    ignores: ['**/lib/**', '**/node_modules/**'],
   },
-  // Main TypeScript configuration
   {
     files: ['**/*.ts'],
     languageOptions: {
-      parser: parserTs,
-      parserOptions: {
-        project: ['./apps/**/tsconfig.json'],
-        sourceType: 'module',
-      },
+      parser: tsParser,
+      parserOptions: { sourceType: 'module' },
+      globals: globals.node,
     },
-    plugins: {
-      '@typescript-eslint': eslintPluginTs,
-    },
+    plugins: { '@typescript-eslint': tsPlugin },
     rules: {
-      ...eslintPluginTs.configs.recommended.rules,
-      // Disable the no-explicit-any rule since it's causing many errors in the codebase
-      '@typescript-eslint/no-explicit-any': 'warn',
-      // Disable the no-unused-vars rule for parameters prefixed with _
+      ...tsPlugin.configs.recommended.rules,
+      '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': [
         'error',
-        { argsIgnorePattern: '^_' },
+        { argsIgnorePattern: '^_', ignoreRestSiblings: true },
       ],
-      // Disable the no-empty-object-type rule
       '@typescript-eslint/no-empty-object-type': 'off',
+    },
+  },
+  {
+    files: ['**/*.js'],
+    languageOptions: { globals: globals.node, sourceType: 'commonjs' },
+  },
+  {
+    files: ['**/*.mjs'],
+    languageOptions: { globals: globals.node, sourceType: 'module' },
+  },
+  // Formatting (quotes, semicolons, indent, width) comes from .prettierrc.
+  // It switches off rules that clash with Prettier, so the house rules below come after it.
+  prettierRecommended,
+  {
+    files: ['**/*.ts', '**/*.js', '**/*.mjs'],
+    plugins: { '@stylistic': stylistic },
+    rules: {
+      'prefer-const': 'error',
+      'no-var': 'error',
+      curly: ['error', 'all'],
+      'no-multiple-empty-lines': ['error', { max: 1, maxEOF: 0, maxBOF: 0 }],
+      '@stylistic/brace-style': ['error', '1tbs', { allowSingleLine: false }],
+      '@stylistic/padding-line-between-statements': [
+        'error',
+        { blankLine: 'always', prev: ['const', 'let', 'var'], next: '*' },
+        {
+          blankLine: 'never',
+          prev: ['const', 'let', 'var'],
+          next: ['const', 'let', 'var'],
+        },
+        { blankLine: 'always', prev: '*', next: ['if', 'switch', 'try'] },
+        { blankLine: 'always', prev: ['if', 'switch', 'try'], next: '*' },
+        { blankLine: 'always', prev: '*', next: ['for', 'while', 'do'] },
+        { blankLine: 'always', prev: '*', next: 'return' },
+      ],
     },
   },
 ];

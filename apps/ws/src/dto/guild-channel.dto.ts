@@ -1,42 +1,47 @@
-export class GuildChannelDto {
-  public id: string;
-  public guildId: string;
-  public name: string;
-  public topic: string;
-  public type: number;
-  public parentId: string;
-  public position: number;
-  public lastMessageId: string;
-  public nsfw: boolean;
-  public rateLimitPerUser: number;
-  public userLimit: number;
-  public bitrate: number;
-  public permissionOverwrites: ChannelPermissionOverwritesDto[];
-
-  constructor(channel: any) {
-    if (!channel) {
-      return;
-    }
-
-    this.id = channel.id;
-    this.guildId = channel.guild_id;
-    this.name = channel.name;
-    this.topic = channel.topic;
-    this.type = channel.type;
-    this.parentId = channel.parent_id;
-    this.position = channel.position;
-    this.lastMessageId = channel.last_message_id;
-    this.nsfw = channel.nsfw;
-    this.rateLimitPerUser = channel.rate_limit_per_user;
-    this.userLimit = channel.user_limit;
-    this.bitrate = channel.bitrate;
-    this.permissionOverwrites = channel.permission_overwrites;
-  }
-}
-
-export class ChannelPermissionOverwritesDto {
+export interface PermissionOverwriteDto {
   id: string;
   type: number;
-  deny: string;
   allow: string;
+  deny: string;
+}
+
+export class GuildChannelDto {
+  id: string;
+  guildId: string;
+  name: string;
+  type: number;
+  topic: string | null;
+  parentId: string | null;
+  position: number;
+  lastMessageId: string | null;
+  nsfw: boolean;
+  rateLimitPerUser: number;
+  userLimit: number;
+  bitrate: number;
+  permissionOverwrites: PermissionOverwriteDto[];
+  rtcRegion: string | null;
+
+  constructor(c: any) {
+    this.id = c.id;
+    this.guildId = c.guild_id ?? c.guildId ?? '';
+    this.name = c.name;
+    this.type = c.type;
+    this.topic = c.topic ?? null;
+    this.parentId = c.parent_id ?? null;
+    this.position = c.position ?? 0;
+    this.lastMessageId = c.last_message_id ?? null;
+    this.nsfw = !!c.nsfw;
+    this.rateLimitPerUser = c.rate_limit_per_user ?? 0;
+    this.userLimit = c.user_limit ?? 0;
+    this.bitrate = c.bitrate ?? 0;
+    this.permissionOverwrites = (c.permission_overwrites ?? []).map(
+      (o: any) => ({
+        id: o.id,
+        type: o.type,
+        allow: String(o.allow ?? ''),
+        deny: String(o.deny ?? ''),
+      }),
+    );
+    this.rtcRegion = c.rtc_region ?? null;
+  }
 }

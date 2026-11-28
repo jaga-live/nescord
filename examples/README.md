@@ -1,0 +1,64 @@
+# nescord example bot
+
+[`bot/`](./bot/) is a complete bot in plain JavaScript. It uses every part of nescord once, and the same code runs as one process or as split services.
+
+## Run it
+
+1. Create an application in the [Discord developer portal](https://discord.com/developers/applications), add a bot, and turn on **Server Members** and **Message Content** under *Privileged Gateway Intents*.
+2. Configure and start:
+
+```bash
+cp examples/bot/.env.example examples/bot/.env   # add DISCORD_BOT_TOKEN and OWNER_ID
+npm install && npm run build
+
+npm start              # one process
+npm run start:split    # rest, worker and gateway as three processes
+```
+
+Slash commands only appear once registered. In development, register them in one server (instant) by setting `NESCORD_COMMANDS_SYNC=guild:<your server id>` in `.env`, or without starting the bot:
+
+```bash
+npm run sync --workspace=examples/bot -- guild:<your server id>
+```
+
+Every command also works as text: `/ping`, `!ping`, `@Bot ping`. `/help` lists them all.
+
+## Files
+
+```
+bot/
+  bot.js              createBot(): events, presence, split, commands, cache
+  index.js            event handlers, start and stop
+  prefixes.js         text prefixes per server
+  sync-commands.js    register slash commands from a deploy step
+  commands/           one file per command; a folder with index.js is one command too
+```
+
+## Where each feature lives
+
+| Feature | File |
+|---|---|
+| Roles (`all`, `gateway`, `worker`, `rest`) and split settings | `bot.js`, `NESCORD_ROLE`, `npm run start:split` |
+| Event filter, presence, cache limits, shared `onError` | `bot.js` |
+| Event handlers, `off()`, cache seeded by `guildCreate` | `index.js` |
+| Simplest command, alias, DMs | `commands/ping.js` |
+| Listing loaded commands | `commands/help.js` |
+| Integer, boolean, string choices, channel, attachment options | `roll.js`, `say.js`, `file.js` |
+| `defer`, `reply`, `followUp`, ephemeral replies | `info.js`, `roll.js`, `mod/purge.js` |
+| Subcommands inline | `info.js`, `prefix.js` |
+| Folder command with subcommands in their own files | `commands/mod/` |
+| Subcommand group | `admin.js` (`/admin cache ...`) |
+| User, member and role options | `mod/*`, `info.js` |
+| Permissions (hide the command, checked on every run) | `say.js`, `mod/*`, `admin.js` |
+| Slash-only and text-only subcommands | `admin.js` (`rename`, `rest`) |
+| Cache-first reads, `force`, `cacheOnly` | `info.js`, `admin.js` (`cache show`) |
+| Editing the cache: `remember`, `clear` | `admin.js` (`cache edit`, `cache clear`) |
+| Mutations: messages, members, roles, channels, guild | `say.js`, `mod/*`, `admin.js` |
+| Direct messages | `dm.js` |
+| Typed REST services and raw requests | `admin.js` (`rest`) |
+| Per-command `onError` (`false` passes the error on) | `dm.js`, `mod/ban.js` |
+| Role hierarchy checks (`Checks`) | `mod/ban.js`, `mod/timeout.js` |
+| Per-server prefixes | `prefixes.js`, `commands/prefix.js` |
+| Slash command registration | `NESCORD_COMMANDS_SYNC`, `sync-commands.js` |
+
+`/admin` changes real things in your server, so it only works for `OWNER_ID`. Try it in a test server.
