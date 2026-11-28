@@ -1,4 +1,5 @@
 import { GuildDto } from '@nescord/ws';
+import type { RESTGetCurrentApplicationResult } from 'discord-api-types/v10';
 import { Resource, type FetchOptions } from './resource';
 
 /** Guilds by id. Kept fresh by `guildCreate`, `guildUpdate` and `guildDelete`. */
@@ -10,6 +11,19 @@ export class Guilds extends Resource<GuildDto> {
       async () => new GuildDto(await this.rest.guild.get(guildId)),
       options,
     );
+  }
+
+  /**
+   * How many guilds the bot is in, across every shard and worker. Discord's
+   * approximate count (refreshed by Discord, not live); one REST call, not cached.
+   */
+  async count(): Promise<number> {
+    const app = await this.rest.request<RESTGetCurrentApplicationResult>(
+      'GET',
+      '/applications/@me',
+    );
+
+    return app.approximate_guild_count ?? 0;
   }
 
   /** Edits the guild (Discord's snake_case fields, e.g. `{ name }`) and caches the result. */

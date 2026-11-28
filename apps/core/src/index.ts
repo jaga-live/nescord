@@ -59,6 +59,9 @@ export { Roles } from './resources/roles';
 export { Members } from './resources/members';
 export { Users } from './resources/users';
 export { Messages } from './resources/messages';
+export { AuditLogs } from './resources/audit-logs';
+export { Bans } from './resources/bans';
+export { VoiceStates } from './resources/voice-states';
 
 export type { CacheStore, CacheSetOptions } from './cache/store';
 export type { Duration } from './cache/duration';
@@ -66,11 +69,24 @@ export { parseDuration } from './cache/duration';
 export { MemoryStore } from './cache/memory-store';
 export type { MemoryStoreOptions } from './cache/memory-store';
 export { scopeStore } from './cache/scoped-store';
+export { RedisStore, redis } from './cache/redis-store';
+export type {
+  RedisCacheOptions,
+  RedisClientLike,
+  RedisStoreOptions,
+} from './cache/redis-store';
+export { MongoStore, mongo } from './cache/mongo-store';
+export type {
+  MongoCacheOptions,
+  MongoDbLike,
+  MongoStoreOptions,
+} from './cache/mongo-store';
 export { runCacheStoreConformance } from './cache/store-conformance';
 export type { ConformanceOptions } from './cache/store-conformance';
 export {
   memory,
   createResourceStores,
+  DEFAULT_CACHED,
   DEFAULT_RESOURCE_LIMITS,
   RESOURCE_NAMES,
 } from './cache/resource-cache';

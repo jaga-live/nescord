@@ -1,0 +1,17 @@
+# Throwaway Redis and MongoDB for `npm run test:stores`, which starts and removes them.
+# Host ports are left to Docker, so they never clash with other local servers.
+services:
+  redis:
+    image: redis:8-alpine
+    ports: ['127.0.0.1::6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 1s
+      retries: 30
+  mongo:
+    image: mongo:8.2
+    ports: ['127.0.0.1::27017']
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 1s
+      retries: 60

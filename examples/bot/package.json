@@ -13,7 +13,8 @@
     "sync": "node --env-file-if-exists=.env sync-commands.js"
   },
   "dependencies": {
-    "@nescord/core": "^1.0.0-beta.1"
+    "@nescord/core": "^1.0.0-beta.1",
+    "redis": "^6.4.0"
   },
   "engines": {
     "node": ">=22"

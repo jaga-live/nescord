@@ -4,12 +4,16 @@ import {
   type GuildMemberDto,
   type UserDto,
 } from '@nescord/ws';
+import type { ResourceName } from './cache/resource-cache';
+import type { AuditLogs } from './resources/audit-logs';
+import type { Bans } from './resources/bans';
 import type { Channels } from './resources/channels';
 import type { Guilds } from './resources/guilds';
 import type { Members } from './resources/members';
 import type { Messages } from './resources/messages';
 import type { Roles } from './resources/roles';
 import type { Users } from './resources/users';
+import type { VoiceStates } from './resources/voice-states';
 
 export interface CachedResources {
   guilds: Guilds;
@@ -18,33 +22,67 @@ export interface CachedResources {
   members: Members;
   users: Users;
   messages: Messages;
+  auditLogs: AuditLogs;
+  bans: Bans;
+  voiceStates: VoiceStates;
 }
 
-/** Events that keep the cache fresh. They reach the bot even when `events` leaves them out. */
-export const CACHE_EVENTS: readonly EventType[] = [
-  EventType.GuildCreate,
-  EventType.GuildUpdate,
-  EventType.GuildDelete,
-  EventType.ChannelCreate,
-  EventType.ChannelUpdate,
-  EventType.ChannelDelete,
-  EventType.ThreadDelete,
-  EventType.RoleCreate,
-  EventType.RoleUpdate,
-  EventType.RoleDelete,
-  EventType.GuildMemberAdd,
-  EventType.GuildMemberUpdate,
-  EventType.GuildMemberRemove,
-  EventType.GuildMembersChunk,
-  EventType.GuildBanAdd,
-  EventType.MessageCreate,
-  EventType.MessageUpdate,
-  EventType.MessageDelete,
-  EventType.MessageDeleteBulk,
-  EventType.InteractionCreate,
-  EventType.VoiceStateUpdate,
-  EventType.UserUpdate,
-];
+const { GuildCreate, GuildDelete } = EventType;
+
+/**
+ * Events that keep each resource's cache fresh. The events of every cached
+ * resource reach the bot even when `events` leaves them out.
+ */
+export const CACHE_EVENTS: Readonly<
+  Record<ResourceName, readonly EventType[]>
+> = {
+  guild: [GuildCreate, EventType.GuildUpdate, GuildDelete],
+  channel: [
+    GuildCreate,
+    EventType.ChannelCreate,
+    EventType.ChannelUpdate,
+    EventType.ChannelDelete,
+    EventType.ThreadDelete,
+  ],
+  role: [
+    GuildCreate,
+    GuildDelete,
+    EventType.RoleCreate,
+    EventType.RoleUpdate,
+    EventType.RoleDelete,
+  ],
+  member: [
+    GuildCreate,
+    GuildDelete,
+    EventType.GuildMemberAdd,
+    EventType.GuildMemberUpdate,
+    EventType.GuildMemberRemove,
+    EventType.GuildMembersChunk,
+    EventType.GuildBanAdd,
+    EventType.MessageCreate,
+    EventType.InteractionCreate,
+    EventType.VoiceStateUpdate,
+  ],
+  user: [
+    GuildCreate,
+    EventType.GuildMemberAdd,
+    EventType.GuildMemberUpdate,
+    EventType.GuildMemberRemove,
+    EventType.GuildMembersChunk,
+    EventType.MessageCreate,
+    EventType.InteractionCreate,
+    EventType.UserUpdate,
+  ],
+  message: [
+    EventType.MessageCreate,
+    EventType.MessageUpdate,
+    EventType.MessageDelete,
+    EventType.MessageDeleteBulk,
+  ],
+  auditLog: [GuildDelete, EventType.GuildAuditLogEntryCreate],
+  ban: [GuildDelete, EventType.GuildBanAdd, EventType.GuildBanRemove],
+  voiceState: [GuildCreate, GuildDelete, EventType.VoiceStateUpdate],
+};
 
 type Data<E extends keyof EventMap> = EventMap[E];
 
@@ -60,14 +98,22 @@ export async function syncCache(
 ): Promise<void> {
   switch (type) {
     case EventType.GuildCreate: {
-      const { roles, channels, members, threads, large, ...guild } =
-        data as Data<'guildCreate'>;
+      const {
+        roles,
+        channels,
+        members,
+        voiceStates,
+        threads,
+        large,
+        ...guild
+      } = data as Data<'guildCreate'>;
 
       await Promise.all([
         cache.guilds.remember(guild),
         cache.roles.remember(guild.id, roles),
         ...channels.map((c) => cache.channels.remember(c)),
         ...members.map((m) => rememberMember(cache, m)),
+        ...voiceStates.map((v) => cache.voiceStates.remember(v)),
       ]);
 
       return;
@@ -86,6 +132,9 @@ export async function syncCache(
           cache.guilds.forget(id),
           cache.roles.forget(id),
           cache.members.forgetGuild(id),
+          cache.voiceStates.forgetGuild(id),
+          cache.bans.forgetGuild(id),
+          cache.auditLogs.forgetGuild(id),
         ]);
       }
 
@@ -135,12 +184,28 @@ export async function syncCache(
 
       return;
     case EventType.GuildBanAdd: {
-      const { guildId, user } = data as Data<'guildBanAdd'>;
+      const ban = data as Data<'guildBanAdd'>;
 
-      await cache.members.forget(guildId, user.id);
+      await Promise.all([
+        cache.members.forget(ban.guildId, ban.user.id),
+        cache.bans.remember(ban),
+      ]);
 
       return;
     }
+
+    case EventType.GuildBanRemove: {
+      const { guildId, user } = data as Data<'guildBanRemove'>;
+
+      await cache.bans.forget(guildId, user.id);
+
+      return;
+    }
+
+    case EventType.GuildAuditLogEntryCreate:
+      await cache.auditLogs.remember(data as Data<'guildAuditLogEntryCreate'>);
+
+      return;
 
     case EventType.MessageCreate: {
       const message = data as Data<'messageCreate'>;
@@ -193,11 +258,12 @@ export async function syncCache(
     }
 
     case EventType.VoiceStateUpdate: {
-      const { member } = data as Data<'voiceStateUpdate'>;
+      const state = data as Data<'voiceStateUpdate'>;
 
-      if (member) {
-        await rememberMember(cache, member);
-      }
+      await Promise.all([
+        cache.voiceStates.remember(state),
+        state.member ? rememberMember(cache, state.member) : undefined,
+      ]);
 
       return;
     }

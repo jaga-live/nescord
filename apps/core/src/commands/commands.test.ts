@@ -9,7 +9,8 @@ import type { Logger } from '@nescord/rest';
 import type { GatewayPacket } from '@nescord/ws';
 import { createBot, type Bot, type BotOptions } from '../bot';
 import { Checks } from '../checks';
-import { memory } from '../cache/resource-cache';
+import { memory, type StoreFactory } from '../cache/resource-cache';
+import { scopeStore } from '../cache/scoped-store';
 import type { CacheStore } from '../cache/store';
 import { PermissionFlagsBits } from 'discord-api-types/v10';
 import { command, group, option, subcommand } from './define';
@@ -203,12 +204,19 @@ const boom = command({
     throw new Error('kaboom');
   },
 });
+// Worker bots need a store that is not process-local; this one behaves like
+// memory but says it is shared, for tests that never run two workers.
+const sharedMemory: StoreFactory = (resource, limits) =>
+  Object.assign(scopeStore(memory()(resource, limits), resource), {
+    local: false,
+  });
 
 async function startBot(options: Partial<BotOptions> = {}) {
   const bot = createBot({
     token: 't',
     role: 'worker',
     logger: silent,
+    cache: { store: sharedMemory },
     commands: { list: [ban, ticket, boom], text: { prefix: '!' } },
     ...options,
     split: { restUrl: url, workerPort: 0, secret: 's3cret', ...options.split },
@@ -677,7 +685,7 @@ test('commands read the configured store first and call Discord only on a miss',
   });
   const bot = await startBot({
     commands: { list: [whois], text: { prefix: '!' } },
-    cache: { resources: { user: { store: () => spy } } },
+    cache: { store: sharedMemory, resources: { user: { store: () => spy } } },
   });
   const userFetches = () =>
     calls.filter((c) => c.path === `/users/${OTHER}`).length;
@@ -760,4 +768,26 @@ test('tokenize keeps quoted text together', () => {
     tokenize(`a "b c" 'd e' f`).map((t) => t.value),
     ['a', 'b c', 'd e', 'f'],
   );
+});
+
+test('command contexts know their shard', async () => {
+  let shard: unknown;
+  const where = command({
+    name: 'where',
+    description: 'Which shard',
+    run(ctx) {
+      shard = [ctx.shardId, ctx.shardCount];
+    },
+  });
+  const bot = await startBot({
+    commands: { list: [where], text: { prefix: '!' } },
+  });
+  const { dispatcher } = bot as unknown as {
+    dispatcher: { push(p: object): void; idle(): Promise<void> };
+  };
+
+  dispatcher.push({ t: 'MESSAGE_CREATE', s: 2, n: 4, d: message('!where') });
+  await dispatcher.idle();
+  assert.deepEqual(shard, [2, 4]);
+  await bot.stop();
 });

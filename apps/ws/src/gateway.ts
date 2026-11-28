@@ -59,6 +59,7 @@ export interface GatewayOptions {
 export class Gateway {
   readonly manager: WebSocketManager;
   private fatal?: Error;
+  private shardCount?: number;
 
   constructor(
     options: GatewayOptions,
@@ -87,11 +88,16 @@ export class Gateway {
     });
 
     this.manager.on(WebSocketShardEvents.Dispatch, (payload, shardId) => {
+      // READY is each shard's first dispatch and carries [shardId, shardCount].
+      if (payload.t === 'READY') {
+        this.shardCount = (payload.d as { shard?: number[] }).shard?.[1] ?? 1;
+      }
+
       if (allowed && !allowed.has(payload.t)) {
         return;
       }
 
-      onPacket({ t: payload.t, s: shardId, d: payload.d });
+      onPacket({ t: payload.t, s: shardId, n: this.shardCount, d: payload.d });
     });
     this.manager.on(WebSocketShardEvents.Ready, (_data, shardId) =>
       logger.info('shard ready', { shardId }),

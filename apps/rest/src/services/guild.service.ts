@@ -3,6 +3,7 @@ import type {
   RESTGetAPIGuildInvitesResult,
   RESTGetAPIGuildResult,
   RESTGetAPIGuildVanityUrlResult,
+  RESTGetAPIGuildVoiceStateUserResult,
   RESTPatchAPIGuildResult,
   RESTPutAPIGuildIncidentActionsResult,
 } from 'discord-api-types/v10';
@@ -53,6 +54,13 @@ export class GuildService extends BaseService {
   getVanityUrl(guildId: string) {
     return this.$get<RESTGetAPIGuildVanityUrlResult>(
       `/guilds/${guildId}/vanity-url`,
+    );
+  }
+
+  /** A member's voice state; 404 when they are not in a voice channel. */
+  getVoiceState(guildId: string, userId: string) {
+    return this.$get<RESTGetAPIGuildVoiceStateUserResult>(
+      `/guilds/${guildId}/voice-states/${userId}`,
     );
   }
 

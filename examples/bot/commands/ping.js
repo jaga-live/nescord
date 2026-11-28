@@ -6,5 +6,8 @@ module.exports = command({
   description: 'Check the bot is alive',
   aliases: ['p'],
   contexts: ['guild', 'dm'],
-  run: (ctx) => ctx.reply(`Pong! (${ctx.source} command)`),
+  run: (ctx) =>
+    ctx.reply(
+      `Pong! ${ctx.source} command on shard ${ctx.shardId + 1} of ${ctx.shardCount}`,
+    ),
 });

@@ -2,12 +2,17 @@ import type { Logger } from '@nescord/rest';
 import {
   toEvent,
   type EventMap,
+  type EventMeta,
   type EventName,
   type EventType,
   type GatewayPacket,
 } from '@nescord/ws';
 
-export type Handler<E extends EventName> = (data: EventMap[E]) => unknown;
+/** An event handler. `meta` says which shard the event came from. */
+export type Handler<E extends EventName> = (
+  data: EventMap[E],
+  meta: EventMeta,
+) => unknown;
 type SyncCache = (type: EventType, data: unknown) => unknown;
 
 /**
@@ -62,6 +67,7 @@ export class Dispatcher {
 
   private async handle(packet: GatewayPacket): Promise<void> {
     const event = toEvent(packet);
+    const meta: EventMeta = { shardId: packet.s, shardCount: packet.n ?? 1 };
 
     if (event) {
       await Promise.resolve()
@@ -69,19 +75,23 @@ export class Dispatcher {
         .catch((err) =>
           this.logger.warn('cache sync failed', { event: event.type, err }),
         );
-      await this.emit(event.type, event.data);
+      await this.emit(event.type, event.data, meta);
     }
 
     if (this.handlers.get('raw')?.size) {
-      await this.emit('raw', {
-        type: packet.t,
-        data: packet.d,
-        shardId: packet.s,
-      });
+      await this.emit(
+        'raw',
+        { type: packet.t, data: packet.d, shardId: packet.s },
+        meta,
+      );
     }
   }
 
-  private async emit(event: string, data: unknown): Promise<void> {
+  private async emit(
+    event: string,
+    data: unknown,
+    meta: EventMeta,
+  ): Promise<void> {
     const handlers = this.handlers.get(event);
 
     if (!handlers) {
@@ -91,7 +101,12 @@ export class Dispatcher {
     await Promise.all(
       [...handlers].map((handler) =>
         Promise.resolve()
-          .then(() => (handler as (data: unknown) => unknown)(data))
+          .then(() =>
+            (handler as (data: unknown, meta: EventMeta) => unknown)(
+              data,
+              meta,
+            ),
+          )
           .catch((err) =>
             this.logger.error('event handler failed', { event, err }),
           ),

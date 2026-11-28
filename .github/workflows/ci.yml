@@ -14,6 +14,18 @@ jobs:
     strategy:
       matrix:
         node: [22, 24, 26]
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+      mongo:
+        image: mongo:8.2
+        ports: ['27017:27017']
+        options: --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'" --health-interval 2s --health-retries 60
+    env:
+      REDIS_URL: redis://localhost:6379
+      MONGO_URL: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

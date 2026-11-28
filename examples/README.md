@@ -11,9 +11,11 @@
 cp examples/bot/.env.example examples/bot/.env   # add DISCORD_BOT_TOKEN and OWNER_ID
 npm install && npm run build
 
-npm start              # one process
+npm start              # one process, cache in memory
 npm run start:split    # rest, worker and gateway as three processes
 ```
+
+Split mode needs a shared cache, because workers refuse the in-memory one. Set `REDIS_URL` in `.env`, for example with a local Redis from `docker run -d -p 6379:6379 redis:8-alpine`.
 
 Slash commands only appear once registered. In development, register them in one server (instant) by setting `NESCORD_COMMANDS_SYNC=guild:<your server id>` in `.env`, or without starting the bot:
 
@@ -41,7 +43,9 @@ bot/
 | Roles (`all`, `gateway`, `worker`, `rest`) and split settings | `bot.js`, `NESCORD_ROLE`, `npm run start:split` |
 | Event filter, presence, cache limits, shared `onError` | `bot.js` |
 | Event handlers, `off()`, cache seeded by `guildCreate` | `index.js` |
-| Simplest command, alias, DMs | `commands/ping.js` |
+| Simplest command, alias, DMs, shard id and count | `commands/ping.js` |
+| Guild count across all shards (`bot.guilds.count()`) | `info.js` (`bot`) |
+| Shard of an event (handler's second argument) | `index.js` (`guildCreate`) |
 | Listing loaded commands | `commands/help.js` |
 | Integer, boolean, string choices, channel, attachment options | `roll.js`, `say.js`, `file.js` |
 | `defer`, `reply`, `followUp`, ephemeral replies | `info.js`, `roll.js`, `mod/purge.js` |
@@ -53,6 +57,9 @@ bot/
 | Slash-only and text-only subcommands | `admin.js` (`rename`, `rest`) |
 | Cache-first reads, `force`, `cacheOnly` | `info.js`, `admin.js` (`cache show`) |
 | Editing the cache: `remember`, `clear` | `admin.js` (`cache edit`, `cache clear`) |
+| Opt-in caches (users, audit log, bans, voice states), shared Redis cache via `REDIS_URL` | `bot.js` |
+| Audit log entries | `index.js` (`guildAuditLogEntryCreate`) |
+| Bans and voice states from the cache | `mod/index.js` (`unban`), `info.js` (`user`) |
 | Mutations: messages, members, roles, channels, guild | `say.js`, `mod/*`, `admin.js` |
 | Direct messages | `dm.js` |
 | Typed REST services and raw requests | `admin.js` (`rest`) |

@@ -31,12 +31,15 @@ import {
 } from './commands/sync';
 import { Dispatcher, type Handler } from './dispatcher';
 import { EventServer } from './event-server';
+import { AuditLogs } from './resources/audit-logs';
+import { Bans } from './resources/bans';
 import { Channels } from './resources/channels';
 import { Guilds } from './resources/guilds';
 import { Members } from './resources/members';
 import { Messages } from './resources/messages';
 import { Roles } from './resources/roles';
 import { Users } from './resources/users';
+import { VoiceStates } from './resources/voice-states';
 
 /**
  * - `all`: gateway, handlers and REST in one process (monolith).
@@ -95,9 +98,9 @@ export interface BotOptions {
    */
   intents?: number | number[];
   /**
-   * Only forward these events. Defaults to every event. Events that keep the
-   * cache fresh (`CACHE_EVENTS`) are always forwarded, and commands add
-   * `interactionCreate` and `messageCreate`.
+   * Only forward these events. Defaults to every event. The events that keep
+   * your cached resources fresh (`CACHE_EVENTS`) are always forwarded, and
+   * commands add `interactionCreate` and `messageCreate`.
    */
   events?: EventType[];
   /** Sharding and presence. */
@@ -107,7 +110,10 @@ export interface BotOptions {
   >;
   /** Addresses, ports and the shared secret for the split roles. */
   split?: SplitOptions;
-  /** Store, TTL and size limit per resource. Defaults to an in-memory cache. */
+  /**
+   * Which resources are cached, where, and for how long. Defaults to guilds,
+   * channels, roles and members in memory.
+   */
   cache?: CacheOptions;
   /** Slash and text commands. */
   commands?: CommandsOptions;
@@ -132,10 +138,16 @@ export class Bot {
   readonly roles: Roles;
   /** Cached guild members. */
   readonly members: Members;
-  /** Cached users. */
+  /** Cached users (off by default). */
   readonly users: Users;
-  /** Cached messages; also sends, edits and deletes them. */
+  /** Cached messages (off by default); also sends, edits and deletes them. */
   readonly messages: Messages;
+  /** Cached audit log entries (off by default). */
+  readonly auditLogs: AuditLogs;
+  /** Cached bans (off by default). */
+  readonly bans: Bans;
+  /** Cached voice states (off by default). */
+  readonly voiceStates: VoiceStates;
   /** Loaded commands; set during `start()` on roles that run or sync them. */
   commands?: CommandRegistry;
 
@@ -168,6 +180,9 @@ export class Bot {
     this.members = new Members(this.rest, stores.member);
     this.users = new Users(this.rest, stores.user);
     this.messages = new Messages(this.rest, stores.message);
+    this.auditLogs = new AuditLogs(this.rest, stores.auditLog);
+    this.bans = new Bans(this.rest, stores.ban);
+    this.voiceStates = new VoiceStates(this.rest, stores.voiceState);
 
     this.dispatcher = new Dispatcher(
       (type, data) => syncCache(this, type, data),
@@ -205,6 +220,19 @@ export class Bot {
       throw new Error(
         `The ${this.role} role needs split.secret (or NESCORD_SECRET): the same long random value on every service`,
       );
+    }
+
+    if (this.role === 'worker') {
+      const local = RESOURCE_NAMES.filter(
+        (name) => this.resource(name).store?.local,
+      );
+
+      if (local.length) {
+        throw new Error(
+          `The worker role needs a shared cache: set cache.store to redis({ client }) or mongo({ db }). ` +
+            `In memory, each worker would keep its own copy (${local.join(', ')}).`,
+        );
+      }
     }
 
     this.logger.info('starting', { role: this.role });
@@ -373,8 +401,15 @@ export class Bot {
     const extra = commands
       ? [EventType.InteractionCreate, EventType.MessageCreate]
       : [];
+    const cached = RESOURCE_NAMES.filter((name) => this.resource(name).store);
 
-    return [...new Set([...events, ...CACHE_EVENTS, ...extra])];
+    return [
+      ...new Set([
+        ...events,
+        ...cached.flatMap((name) => CACHE_EVENTS[name]),
+        ...extra,
+      ]),
+    ];
   }
 
   private resource(name: (typeof RESOURCE_NAMES)[number]) {
@@ -385,6 +420,9 @@ export class Bot {
       member: this.members,
       user: this.users,
       message: this.messages,
+      auditLog: this.auditLogs,
+      ban: this.bans,
+      voiceState: this.voiceStates,
     }[name];
   }
 }

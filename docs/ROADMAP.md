@@ -9,12 +9,13 @@ Status: pre-1.0 rewrite (2026-11-11). The Nescord vault (`wiki/concepts/roadmap`
 - Cache: one store per resource (guild, channel, role, member, user, message) with its own `ttl` and `max`; memory store done.
 - Commands: one typed definition per file serves slash and text commands, loaded from a folder (`commands.path`); slash registration via `NESCORD_COMMANDS_SYNC` (default off), only from the shard-0 process and only on change. See `docs/COMMANDS.md`.
 - Events: 60 typed camelCase events, including interactions, threads, scheduled events, auto moderation, entitlements and poll votes; other dispatches are available through `raw`. DM events have `guildId: null`.
+- Cache stores: memory, Redis (node-redis or ioredis) and MongoDB, all on one conformance suite plus a parity test that replays the same events on each; `npm run test:stores` uses throwaway Docker containers, CI uses service containers. Default caches: guild, channel, role, member; user, message, audit log, ban and voice state are opt-in.
 - Cache filling: `guildCreate` seeds channels, roles and members; members, users, message authors and interaction members are cached from events; every resource has `remember`/`forget`/`clear`.
 - Quality: ESLint and Prettier clean, `npm audit` 0, 89 core tests against a fake Discord server plus 12 ws tests, CI on Node 22, 24 and 26. TypeScript 6 (typescript-eslint does not support 7 yet).
 
 ## Next
 
-1. Redis and MongoDB cache stores through the shared conformance suite, with optional peer drivers.
+1. Redis Cluster support for `clear(prefix)` (SCAN on every primary).
 2. Run against real Discord (monolith and split) and add an e2e test.
 3. Commit the rewrite, unify package versions (Changesets, lockstep), clean `lib/` before builds.
 4. Commands follow-ups: autocomplete, context-menu commands, cooldowns (through a store), run against real Discord.
@@ -23,7 +24,6 @@ Status: pre-1.0 rewrite (2026-11-11). The Nescord vault (`wiki/concepts/roadmap`
 ## Open issues
 
 - A batch is dropped about 2 s after the worker address stops answering.
-- Events for one guild can reach different worker replicas, so per-worker memory caches drift; a shared store (Redis) is needed for more than one worker.
 - Possible duplicate sends through the REST proxy under long rate limits (to be tested).
 - Mentions are blocked only on `message.send` and command replies.
 - No single-flight or negative caching. Threads are not cached; `guildDelete` does not evict that guild's channels (TTL does).

@@ -65,6 +65,74 @@ export function runCacheStoreConformance(
     },
   );
 
+  check('stores values with JSON semantics', async (store) => {
+    await store.set('k', {
+      dropped: undefined,
+      inArray: [undefined, 1],
+      date: new Date('2026-01-02T03:04:05.000Z'),
+      nan: Number.NaN,
+      negZero: -0,
+      big: 2 ** 53 - 1,
+      float: 0.1 + 0.2,
+    });
+    assert.deepEqual(await store.get('k'), {
+      inArray: [null, 1],
+      date: '2026-01-02T03:04:05.000Z',
+      nan: null,
+      negZero: 0,
+      big: 2 ** 53 - 1,
+      float: 0.1 + 0.2,
+    });
+  });
+
+  check('rejects values JSON cannot store', async (store) => {
+    await assert.rejects(() => store.set('fn', () => 1), TypeError);
+    await assert.rejects(() => store.set('big', BigInt(1)), TypeError);
+    await assert.rejects(() => store.setMany([['u', undefined]]), TypeError);
+    assert.equal(await store.get('fn'), undefined);
+  });
+
+  check('keeps empty, unicode and odd field names exactly', async (store) => {
+    const value = {
+      '': '',
+      'dot.key': 1,
+      $dollar: 2,
+      'ünïcødé 🙂': ['', {}, []],
+      nested: { a: { b: { c: { d: { e: 'deep' } } } } },
+    };
+
+    await store.set('', value);
+    assert.deepEqual(await store.get(''), value);
+    await store.set('empty', {});
+    assert.deepEqual(await store.get('empty'), {});
+  });
+
+  check('setMany with a repeated key keeps the last value', async (store) => {
+    await store.setMany<unknown>([
+      ['k', 1],
+      ['other', 'x'],
+      ['k', 2],
+    ]);
+    assert.equal(await store.get('k'), 2);
+  });
+
+  check('getMany handles repeated and missing keys', async (store) => {
+    await store.set('a', 1);
+    const found = await store.getMany(['a', 'a', 'nope']);
+
+    assert.deepEqual([...found.entries()], [['a', 1]]);
+  });
+
+  check('a key can be set again after delete and clear', async (store) => {
+    await store.set('k', 1);
+    await store.delete('k');
+    await store.set('k', 2);
+    assert.equal(await store.get('k'), 2);
+    await store.clear();
+    await store.set('k', 3);
+    assert.equal(await store.get('k'), 3);
+  });
+
   check('set overwrites the previous value', async (store) => {
     await store.set('k', 'first');
     await store.set('k', 'second');
@@ -126,6 +194,21 @@ export function runCacheStoreConformance(
     await store.set('k', 'v2');
     await sleep(waitPastTtl);
     assert.equal(await store.get('k'), 'v2');
+  });
+
+  check('setMany entries take the ttl of the call', async (store) => {
+    await store.setMany([['short', 1]], { ttl: shortTtl });
+    await store.setMany([['long', 2]]);
+    await sleep(waitPastTtl);
+    assert.equal(await store.get('short'), undefined);
+    assert.equal(await store.get('long'), 2);
+  });
+
+  check('expired keys are absent from deleteMany counts', async (store) => {
+    await store.set('live', 1);
+    await store.set('dead', 2, { ttl: shortTtl });
+    await sleep(waitPastTtl);
+    assert.equal(await store.deleteMany(['live', 'dead']), 1);
   });
 
   check('an expired key counts as missing for delete', async (store) => {

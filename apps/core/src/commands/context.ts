@@ -17,6 +17,10 @@ export type ReplyBody = string | ReplyOptions;
 
 export interface CommandContext<O = {}> {
   readonly source: 'slash' | 'text';
+  /** The shard this command came from. */
+  readonly shardId: number;
+  /** How many shards the bot runs in total. */
+  readonly shardCount: number;
   readonly bot: Bot;
   /** Full name, e.g. `ticket create`. */
   readonly name: string;

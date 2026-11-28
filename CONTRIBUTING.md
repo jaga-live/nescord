@@ -15,7 +15,8 @@ You need Node.js 22 or newer; `nvm use` picks the version in `.nvmrc`.
 ```bash
 npm install
 npm run build
-npm test
+npm test            # Redis and MongoDB tests are skipped
+npm run test:stores # also runs them, against throwaway Docker containers on free ports
 ```
 
 `examples/bot` runs the packages against a real bot; see [examples/README.md](./examples/README.md).
@@ -32,7 +33,7 @@ npm test
 
 ## Rules for a pull request
 
-- Run `npm run lint:fix` and `npm test` before you push. CI runs lint, tests and `npm audit`.
+- A pre-commit hook (husky, installed by `npm install`) runs `npm run lint` and `npm test` and blocks the commit if either fails; fix lint with `npm run lint:fix`. Run `npm run test:stores` too when you touch a cache store. CI runs lint, every test (with Redis and MongoDB) and `npm audit`.
 - Add or update a test for any behaviour you change.
 - The same handlers must work in every role (`all`, `gateway`, `worker`, `rest`); don't make user code depend on the role.
 - Workers hold no state: anything shared between replicas goes through a cache store. Keep caches and request bodies bounded.

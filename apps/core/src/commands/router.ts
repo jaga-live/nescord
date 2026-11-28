@@ -1,6 +1,7 @@
 import type { Logger } from '@nescord/rest';
 import {
   UserDto,
+  type EventMeta,
   type GuildMessageDto,
   type InteractionDto,
   type InteractionOptionDto,
@@ -34,6 +35,7 @@ export interface RouterOptions {
   onError?: CommandErrorHandler;
 }
 
+const SINGLE_SHARD: EventMeta = { shardId: 0, shardCount: 1 };
 const SLASH_COMMAND = 2;
 const CHAT_INPUT = 1;
 const SUBCOMMAND = 1;
@@ -48,28 +50,32 @@ export class CommandRouter {
     private readonly options: RouterOptions = {},
   ) {}
 
-  readonly onInteraction = (i: InteractionDto): Promise<void> | undefined => {
+  readonly onInteraction = (
+    i: InteractionDto,
+    meta: EventMeta = SINGLE_SHARD,
+  ): Promise<void> | undefined => {
     if (i.type !== SLASH_COMMAND || i.data.commandType !== CHAT_INPUT) {
       return;
     }
 
-    return this.runSlash(i).catch(this.failed);
+    return this.runSlash(i, meta).catch(this.failed);
   };
 
   readonly onMessage = (
     message: GuildMessageDto,
+    meta: EventMeta = SINGLE_SHARD,
   ): Promise<void> | undefined => {
     if (message.author?.bot || message.webhookId || !message.content) {
       return;
     }
 
-    return this.runText(message).catch(this.failed);
+    return this.runText(message, meta).catch(this.failed);
   };
 
   private readonly failed = (err: unknown): void =>
     this.logger.error('command failed', { err });
 
-  private async runSlash(i: InteractionDto): Promise<void> {
+  private async runSlash(i: InteractionDto, meta: EventMeta): Promise<void> {
     const path = [i.data.name ?? ''];
     let given: InteractionOptionDto[] = i.data.options;
 
@@ -136,6 +142,7 @@ export class CommandRouter {
 
     await this.execute(leaf, responder, {
       source: 'slash',
+      ...meta,
       options: values,
       guildId,
       channelId: i.channelId ?? '',
@@ -145,7 +152,10 @@ export class CommandRouter {
     });
   }
 
-  private async runText(message: GuildMessageDto): Promise<void> {
+  private async runText(
+    message: GuildMessageDto,
+    meta: EventMeta,
+  ): Promise<void> {
     const rest = await this.stripPrefix(message);
 
     if (rest === undefined) {
@@ -228,6 +238,7 @@ export class CommandRouter {
 
     await this.execute(leaf, responder, {
       source: 'text',
+      ...meta,
       options: parsed.values,
       guildId: message.guildId ?? '',
       channelId: message.channelId,
@@ -243,6 +254,8 @@ export class CommandRouter {
     base: Pick<
       CommandContext<any>,
       | 'source'
+      | 'shardId'
+      | 'shardCount'
       | 'options'
       | 'guildId'
       | 'channelId'

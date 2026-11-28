@@ -12,6 +12,7 @@ export function scopeStore(store: CacheStore, namespace: string): CacheStore {
 
   return {
     name: `${store.name}:${namespace}`,
+    local: store.local,
 
     get: (key) => store.get(scoped(key)),
 

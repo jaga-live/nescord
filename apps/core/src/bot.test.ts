@@ -5,9 +5,17 @@ import { after, before, test } from 'node:test';
 import { RestProxy, type Logger } from '@nescord/rest';
 import { EventType, HttpForwarder, type GatewayPacket } from '@nescord/ws';
 import { createBot } from './bot';
+import { memory, type StoreFactory } from './cache/resource-cache';
+import { scopeStore } from './cache/scoped-store';
 import { Dispatcher } from './dispatcher';
 
 const silent: Logger = { info() {}, warn() {}, error() {} };
+// Worker bots need a store that is not process-local; this one behaves like
+// memory but says it is shared, for tests that never run two workers.
+const sharedMemory: StoreFactory = (resource, limits) =>
+  Object.assign(scopeStore(memory()(resource, limits), resource), {
+    local: false,
+  });
 
 interface Call {
   method: string;
@@ -50,6 +58,10 @@ function routes(method: string, path: string, body: any): [number, unknown] {
         },
       ];
     }
+  }
+
+  if (method === 'GET' && path === '/applications/@me') {
+    return [200, { id: 'app', approximate_guild_count: 1234 }];
   }
 
   if (method === 'GET' && path === '/guilds/g1/roles') {
@@ -334,6 +346,7 @@ test('split mode: gateway forwarder → worker handler → REST reply', async ()
     token: 'test-token',
     role: 'worker',
     logger: silent,
+    cache: { store: sharedMemory },
     split: { restUrl: discordUrl, workerPort: port, secret: 's3cret' },
   });
 
@@ -388,6 +401,7 @@ test('forwarder retries until the worker comes up', async () => {
     token: 't',
     role: 'worker',
     logger: silent,
+    cache: { store: sharedMemory },
     split: { restUrl: discordUrl, workerPort: port, secret: 's3cret' },
   });
   const seen: string[] = [];
@@ -494,9 +508,10 @@ const push = async (b: ReturnType<typeof bot>, ...packets: GatewayPacket[]) => {
   packets.forEach((p) => d.push(p));
   await d.idle();
 };
+const withUsers = { resources: { user: true, message: true } };
 
 test('guildCreate seeds guild, channels, roles, members and users', async () => {
-  const b = bot();
+  const b = bot({ cache: withUsers });
 
   await push(b, {
     t: 'GUILD_CREATE',
@@ -536,7 +551,7 @@ test('guildCreate seeds guild, channels, roles, members and users', async () => 
 });
 
 test('messages and interactions cache their author, member and resolved users', async () => {
-  const b = bot();
+  const b = bot({ cache: withUsers });
   const only = { cacheOnly: true };
 
   await push(
@@ -621,4 +636,133 @@ test('an events filter still forwards the events that keep the cache fresh', () 
   assert.ok(events.includes(EventType.MessageCreate));
   assert.ok(events.includes(EventType.GuildCreate));
   assert.ok(events.includes(EventType.GuildMemberUpdate));
+});
+
+test('guild, channel, role and member are cached by default; others are opt-in', () => {
+  const b = bot();
+
+  assert.ok(
+    b.guilds.store && b.channels.store && b.roles.store && b.members.store,
+  );
+  assert.equal(b.users.store, undefined);
+  assert.equal(b.messages.store, undefined);
+  assert.equal(b.auditLogs.store, undefined);
+
+  const custom = bot({
+    cache: { resources: { user: true, auditLog: { ttl: '30s' }, role: false } },
+  });
+
+  assert.ok(custom.users.store && custom.auditLogs.store);
+  assert.equal(custom.roles.store, undefined);
+});
+
+test('an events filter only adds the events of cached resources', () => {
+  const events = (b: ReturnType<typeof bot>) =>
+    (b as unknown as { gatewayEvents(): EventType[] }).gatewayEvents();
+  const plain = events(bot({ events: [EventType.Ready] }));
+  const withAudit = events(
+    bot({
+      events: [EventType.Ready],
+      cache: { resources: { auditLog: true } },
+    }),
+  );
+
+  assert.ok(!plain.includes(EventType.GuildAuditLogEntryCreate));
+  assert.ok(!plain.includes(EventType.MessageDelete));
+  assert.ok(withAudit.includes(EventType.GuildAuditLogEntryCreate));
+});
+
+test('bans, audit log entries and voice states follow their events', async () => {
+  const b = bot({
+    cache: { resources: { ban: true, auditLog: true, voiceState: true } },
+  });
+  const only = { cacheOnly: true };
+
+  await push(
+    b,
+    {
+      t: 'GUILD_BAN_ADD',
+      s: 0,
+      d: { guild_id: 'g1', user: { id: '7', username: 'x' } },
+    },
+    {
+      t: 'GUILD_AUDIT_LOG_ENTRY_CREATE',
+      s: 0,
+      d: {
+        id: '1300000000000000000',
+        guild_id: 'g1',
+        action_type: 22,
+        user_id: '1',
+      },
+    },
+    {
+      t: 'VOICE_STATE_UPDATE',
+      s: 0,
+      d: { guild_id: 'g1', user_id: '7', channel_id: 'v1', session_id: 's' },
+    },
+  );
+
+  assert.equal((await b.bans.get('g1', '7', only))?.user.username, 'x');
+  assert.equal(
+    (await b.auditLogs.get('g1', '1300000000000000000'))?.userId,
+    '1',
+  );
+  assert.equal((await b.voiceStates.get('g1', '7', only))?.channelId, 'v1');
+
+  await push(
+    b,
+    {
+      t: 'GUILD_BAN_REMOVE',
+      s: 0,
+      d: { guild_id: 'g1', user: { id: '7', username: 'x' } },
+    },
+    {
+      t: 'VOICE_STATE_UPDATE',
+      s: 0,
+      d: { guild_id: 'g1', user_id: '7', channel_id: null, session_id: 's' },
+    },
+  );
+  assert.equal(await b.bans.get('g1', '7', only), null);
+  assert.equal(await b.voiceStates.get('g1', '7', only), null);
+  await b.stop();
+});
+
+test('the worker role refuses the in-memory cache', async () => {
+  const b = createBot({
+    token: 't',
+    role: 'worker',
+    logger: silent,
+    split: { secret: 's' },
+  });
+
+  await assert.rejects(
+    () => b.start(),
+    /needs a shared cache.*guild, channel, role, member/,
+  );
+
+  const scoped = createBot({
+    token: 't',
+    role: 'worker',
+    logger: silent,
+    split: { secret: 's' },
+    cache: { store: (r, l) => scopeStore(memory()(r, l), r) },
+  });
+
+  await assert.rejects(() => scoped.start(), /needs a shared cache/);
+});
+
+test('handlers get the shard id and count; guilds.count() asks Discord', async () => {
+  const b = bot();
+  let seen: unknown;
+
+  b.on('guildMemberUpdate', (_member, meta) => void (seen = meta));
+  await push(b, {
+    t: 'GUILD_MEMBER_UPDATE',
+    s: 5,
+    n: 16,
+    d: { guild_id: 'g1', user: { id: '1', username: 'a' }, roles: [] },
+  });
+  assert.deepEqual(seen, { shardId: 5, shardCount: 16 });
+  assert.equal(await b.guilds.count(), 1234);
+  await b.stop();
 });

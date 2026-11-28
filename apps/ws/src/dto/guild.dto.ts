@@ -2,6 +2,7 @@ import { GuildChannelDto } from './guild-channel.dto';
 import { GuildMemberDto } from './guild-member.dto';
 import { GuildRoleDto } from './guild-role.dto';
 import { ThreadDto } from './thread.dto';
+import { VoiceStateDto } from './voice.dto';
 
 /** A server. Cached by `bot.guilds`. */
 export class GuildDto {
@@ -70,6 +71,8 @@ export class GuildCreateDto extends GuildDto {
   threads: ThreadDto[];
   /** Every member in small guilds; online and voice members in large ones. */
   members: GuildMemberDto[];
+  /** Members in voice channels right now. */
+  voiceStates: VoiceStateDto[];
   /** More members than the gateway's large threshold. */
   large: boolean;
 
@@ -89,6 +92,9 @@ export class GuildCreateDto extends GuildDto {
     );
     this.members = (g.members ?? []).map(
       (m: any) => new GuildMemberDto(withGuild(m)),
+    );
+    this.voiceStates = (g.voice_states ?? []).map(
+      (v: any) => new VoiceStateDto(withGuild(v)),
     );
     this.large = !!g.large;
   }

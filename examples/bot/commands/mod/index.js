@@ -43,8 +43,18 @@ module.exports = command({
       },
       options: { user: option.user('Who', { required: true }) },
       async run(ctx) {
-        await ctx.bot.members.unban(ctx.guildId, ctx.options.user.id);
-        await ctx.reply(`Unbanned ${ctx.options.user.username}`);
+        const { user } = ctx.options;
+
+        // Bans are cached (see bot.js): checked from the cache, then Discord.
+        if (!(await ctx.bot.bans.get(ctx.guildId, user.id))) {
+          return ctx.reply({
+            content: `${user.username} is not banned`,
+            ephemeral: true,
+          });
+        }
+
+        await ctx.bot.bans.remove(ctx.guildId, user.id);
+        await ctx.reply(`Unbanned ${user.username}`);
       },
     }),
 

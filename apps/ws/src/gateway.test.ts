@@ -58,3 +58,24 @@ test('a real Error from connect() passes through unchanged', async () => {
   gw.manager.connect = () => Promise.reject(boom);
   await assert.rejects(gw.connect(), (err) => err === boom);
 });
+
+test('packets carry the shard id, and the shard count once READY arrived', () => {
+  const packets: Array<{ t: string; s: number; n?: number }> = [];
+  const gw = new Gateway(
+    { token: 't', logger: silent },
+    (p) => void packets.push(p),
+  );
+  const dispatch = (t: string, d: unknown, shardId: number) =>
+    gw.manager.emit(WebSocketShardEvents.Dispatch, { t, d } as never, shardId);
+
+  dispatch('READY', { shard: [3, 8], user: {}, application: {} }, 3);
+  dispatch('MESSAGE_CREATE', {}, 3);
+
+  assert.deepEqual(
+    packets.map(({ t, s, n }) => ({ t, s, n })),
+    [
+      { t: 'READY', s: 3, n: 8 },
+      { t: 'MESSAGE_CREATE', s: 3, n: 8 },
+    ],
+  );
+});

@@ -24,6 +24,12 @@ export interface CacheStore {
   /** Short driver name for logs and errors, e.g. `memory`, `redis`, `mongo`. */
   readonly name: string;
 
+  /**
+   * True when entries live inside this process (the memory store). The
+   * worker role refuses such stores: each replica would keep its own copy.
+   */
+  readonly local?: boolean;
+
   get<T = unknown>(key: string): Promise<T | undefined>;
 
   set<T = unknown>(

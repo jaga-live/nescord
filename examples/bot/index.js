@@ -1,4 +1,4 @@
-const { bot } = require('./bot');
+const { bot, redisClient } = require('./bot');
 
 bot.on('ready', (ready) => {
   console.log(`Logged in as ${ready.username} (shard ${ready.shardId})`);
@@ -6,9 +6,13 @@ bot.on('ready', (ready) => {
 
 bot.on('resumed', ({ shardId }) => console.log(`Shard ${shardId} resumed`));
 
+// Every handler gets a second argument saying which shard the event came from.
+
 // The guild, its channels, roles and members are already cached when this runs.
-bot.on('guildCreate', (guild) => {
-  console.log(`In ${guild.name}: ${guild.channels.length} channels`);
+bot.on('guildCreate', (guild, { shardId }) => {
+  console.log(
+    `In ${guild.name} (shard ${shardId}): ${guild.channels.length} channels`,
+  );
 });
 
 bot.on('guildMemberAdd', async (member) => {
@@ -18,6 +22,12 @@ bot.on('guildMemberAdd', async (member) => {
     // Mentions are blocked by default, so this shows the name without a ping.
     await bot.messages.send(guild.systemChannelId, `Welcome <@${member.id}>!`);
   }
+});
+
+// Audit log entries are cached for a minute (see bot.js), so other handlers
+// can look this one up with bot.auditLogs.get(guildId, entry.id).
+bot.on('guildAuditLogEntryCreate', (entry) => {
+  console.log(`Audit: user ${entry.userId} did action ${entry.actionType}`);
 });
 
 // Answers the first "hello", then removes itself with off().
@@ -32,12 +42,21 @@ async function sayHelloOnce(message) {
 
 bot.on('messageCreate', sayHelloOnce);
 
-bot.start().catch((err) => {
+async function main() {
+  await redisClient?.connect();
+  await bot.start();
+}
+
+main().catch((err) => {
   console.error('Failed to start:', err.message);
   process.exit(1);
 });
 
 // stop() lets running events and commands finish first.
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => bot.stop().then(() => process.exit(0)));
+  process.once(signal, async () => {
+    await bot.stop();
+    await redisClient?.close();
+    process.exit(0);
+  });
 }

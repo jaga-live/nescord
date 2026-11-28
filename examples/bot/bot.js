@@ -1,18 +1,30 @@
 const path = require('node:path');
-const { createBot, DiscordAPIError, EventType } = require('@nescord/core');
+const {
+  createBot,
+  DiscordAPIError,
+  EventType,
+  redis,
+} = require('@nescord/core');
+const { createClient } = require('redis');
 const { prefixesFor } = require('./prefixes');
+// Running several workers? Set REDIS_URL so they all share one cache.
+// index.js connects this client before the bot starts.
+const redisClient = process.env.REDIS_URL
+  ? createClient({ url: process.env.REDIS_URL })
+  : undefined;
 // One bot, every role. NESCORD_ROLE decides what this process runs:
 // all (default, one process), gateway, worker or rest. Nothing below changes.
 const bot = createBot({
   token: process.env.DISCORD_BOT_TOKEN,
 
-  // Only forward the events you handle. Events that keep the cache fresh
-  // (guilds, channels, roles, members, messages) are always forwarded.
+  // Only forward the events you handle. The events that keep your cached
+  // resources fresh are always forwarded too.
   events: [
     EventType.Ready,
     EventType.Resumed,
     EventType.GuildCreate,
     EventType.GuildMemberAdd,
+    EventType.GuildAuditLogEntryCreate,
     EventType.MessageCreate,
   ],
 
@@ -51,14 +63,18 @@ const bot = createBot({
     },
   },
 
-  // Each resource has its own time to live and size limit; max: 0 turns it off.
-  // Defaults are fine for most bots. Use a shared store when you run several workers.
+  // Guilds, channels, roles and members are cached by default. Turn others on
+  // with true or { ttl, max }; false turns one off. max only applies in memory.
   cache: {
+    store: redisClient ? redis({ client: redisClient }) : undefined, // default: memory
     resources: {
       member: { ttl: '10m', max: 50_000 },
-      message: { ttl: '5m', max: 5_000 },
+      user: true,
+      auditLog: { ttl: '1m' }, // short: recent entries only, e.g. for anti-nuke checks
+      ban: true,
+      voiceState: true,
     },
   },
 });
 
-module.exports = { bot };
+module.exports = { bot, redisClient };

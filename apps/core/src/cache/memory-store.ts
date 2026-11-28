@@ -7,8 +7,9 @@ export interface MemoryStoreOptions {
   /** Default TTL for entries set without one. No expiry when omitted. */
   ttl?: Duration;
   /**
-   * Copy values on write and read, so callers can't mutate cached data and the
-   * behaviour matches the Redis and Mongo stores. Default `true`.
+   * Store values as JSON and parse them on read, exactly like the Redis and
+   * MongoDB stores: callers can't mutate cached data, and every store returns
+   * the same shape (undefined fields dropped, Dates as strings). Default `true`.
    * Turn it off only for trusted, immutable data where the copy cost matters.
    */
   clone?: boolean;
@@ -19,6 +20,7 @@ export interface MemoryStoreOptions {
 }
 
 interface Entry {
+  /** The JSON text when `clone` is on, else the value itself. */
   value: unknown;
   /** Absolute expiry in ms since epoch, or 0 for none. */
   expiresAt: number;
@@ -27,9 +29,21 @@ interface Entry {
 const DEFAULT_MAX_SIZE = 10_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
 
+/** JSON text for a cache value; throws for values JSON cannot represent. */
+export function toJson(key: string, value: unknown): string {
+  const json = JSON.stringify(value);
+
+  if (json === undefined) {
+    throw new TypeError(`Cannot cache a ${typeof value} for key "${key}"`);
+  }
+
+  return json;
+}
+
 /** In-process LRU cache with TTL. The default store; needs no dependencies. */
 export class MemoryStore implements CacheStore {
   readonly name = 'memory';
+  readonly local = true;
 
   private readonly entries = new Map<string, Entry>();
   private readonly maxSize: number;
@@ -183,7 +197,7 @@ export class MemoryStore implements CacheStore {
     this.entries.delete(key);
     this.entries.set(key, entry);
 
-    return this.clone ? structuredClone(entry.value) : entry.value;
+    return this.clone ? JSON.parse(entry.value as string) : entry.value;
   }
 
   private write(key: string, value: unknown, expiresAt: number): void {
@@ -195,7 +209,7 @@ export class MemoryStore implements CacheStore {
 
     this.entries.delete(key);
     this.entries.set(key, {
-      value: this.clone ? structuredClone(value) : value,
+      value: this.clone ? toJson(key, value) : value,
       expiresAt,
     });
     this.evict();

@@ -46,11 +46,22 @@ import {
   type WebhooksUpdateDto,
 } from './dto';
 
-/** A gateway dispatch as it travels from the gateway to the bot: Discord's `t` and `d`, plus the shard id. */
+/** A gateway dispatch as it travels from the gateway to the bot: Discord's `t` and `d`, plus the shard id and count. */
 export interface GatewayPacket {
   t: string;
+  /** Shard id. */
   s: number;
+  /** Total shards, known once that shard is ready. */
+  n?: number;
   d: unknown;
+}
+
+/** Second argument of every event handler. */
+export interface EventMeta {
+  /** The shard this event came from. */
+  shardId: number;
+  /** How many shards the bot runs in total. */
+  shardCount: number;
 }
 
 export interface EventBatch {

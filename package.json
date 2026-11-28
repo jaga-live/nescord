@@ -20,7 +20,9 @@
     "test": "npm run build && node --test \"apps/ws/lib/**/*.test.js\" && npm test --prefix ./apps/core",
     "start:split": "concurrently -n rest,worker,gateway \"npm run start:rest --workspace=examples/bot\" \"npm run start:worker --workspace=examples/bot\" \"npm run start:gateway --workspace=examples/bot\"",
     "lint:fix": "eslint . --fix",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "test:stores": "node scripts/test-stores.mjs",
+    "prepare": "husky"
   },
   "repository": {
     "type": "git",
@@ -51,7 +53,11 @@
     "eslint": "^9.26.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.7",
+    "husky": "^9.1.7",
+    "ioredis": "^6.1.0",
+    "mongodb": "^7.9.1",
     "prettier": "^3.9.10",
+    "redis": "^6.4.0",
     "typescript": "^6.0.3"
   },
   "overrides": {

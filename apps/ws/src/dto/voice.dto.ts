@@ -1,5 +1,6 @@
 import { GuildMemberDto } from './guild-member.dto';
 
+/** A member's voice connection. Cached by `bot.voiceStates` when that cache is on. */
 export class VoiceStateDto {
   guildId: string;
   channelId: string | null;

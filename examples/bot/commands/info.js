@@ -6,6 +6,18 @@ module.exports = command({
   description: 'Look things up',
   aliases: ['i'],
   subcommands: {
+    bot: subcommand({
+      description: 'How many servers the bot is in',
+      async run(ctx) {
+        // Discord's count across every shard and worker; refreshed by Discord, not live.
+        const guilds = await ctx.bot.guilds.count();
+
+        await ctx.reply(
+          `I'm in about ${guilds} servers, running ${ctx.shardCount} shard(s)`,
+        );
+      },
+    }),
+
     server: subcommand({
       description: 'This server, its channels and roles',
       async run(ctx) {
@@ -38,9 +50,11 @@ module.exports = command({
         const names = roles
           .filter((role) => member?.roles.includes(role.id))
           .map((role) => role.name);
+        const voice = await ctx.bot.voiceStates.get(ctx.guildId, member?.id);
+        const where = voice ? `, in <#${voice.channelId}>` : '';
 
         await ctx.reply(
-          `**${member?.nick ?? member?.user.username}** has ${names.join(', ') || 'no roles'}`,
+          `**${member?.nick ?? member?.user.username}** has ${names.join(', ') || 'no roles'}${where}`,
         );
       },
     }),
