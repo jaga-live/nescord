@@ -1,6 +1,5 @@
 import type { Logger } from '@nescord/rest';
 import {
-  UserDto,
   type EventMeta,
   type GuildMessageDto,
   type InteractionDto,
@@ -54,7 +53,7 @@ export class CommandRouter {
     i: InteractionDto,
     meta: EventMeta = SINGLE_SHARD,
   ): Promise<void> | undefined => {
-    if (i.type !== SLASH_COMMAND || i.data.commandType !== CHAT_INPUT) {
+    if (i.type !== SLASH_COMMAND || i.data.type !== CHAT_INPUT) {
       return;
     }
 
@@ -128,10 +127,12 @@ export class CommandRouter {
       }
     }
 
-    if (guildId && i.memberPermissions !== null) {
+    const held = i.member?.permissions;
+
+    if (guildId && held !== undefined) {
       const denied =
-        deny('You', leaf.userPermissions, BigInt(i.memberPermissions)) ??
-        deny('I', leaf.botPermissions, BigInt(i.appPermissions));
+        deny('You', leaf.userPermissions, BigInt(held)) ??
+        deny('I', leaf.botPermissions, BigInt(i.appPermissions ?? 0));
 
       if (denied) {
         await responder.reply({ content: denied, ephemeral: true });
@@ -242,7 +243,7 @@ export class CommandRouter {
       options: parsed.values,
       guildId: message.guildId ?? '',
       channelId: message.channelId,
-      user: message.author ?? new UserDto({ id: message.authorId }),
+      user: message.author,
       member: message.member,
       message,
     });

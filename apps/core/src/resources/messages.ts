@@ -3,7 +3,7 @@ import type {
   RawFile,
   SendMessageBody,
 } from '@nescord/rest';
-import { GuildMessageDto } from '@nescord/ws';
+import { toMessage, type GuildMessageDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 const key = (channelId: string, messageId: string) =>
@@ -15,8 +15,7 @@ export class Messages extends Resource<GuildMessageDto> {
   get(channelId: string, messageId: string, options?: FetchOptions) {
     return this.cached(
       key(channelId, messageId),
-      async () =>
-        new GuildMessageDto(await this.rest.message.get(channelId, messageId)),
+      async () => toMessage(await this.rest.message.get(channelId, messageId)),
       options,
     );
   }
@@ -25,7 +24,7 @@ export class Messages extends Resource<GuildMessageDto> {
   async list(channelId: string, query?: ListMessagesQuery) {
     const raw = await this.rest.message.list(channelId, query);
 
-    return Promise.all(raw.map((m) => this.remember(new GuildMessageDto(m))));
+    return Promise.all(raw.map((m) => this.remember(toMessage(m))));
   }
 
   /** Sends text or a full body and caches the result. Mentions are blocked unless `allowed_mentions` is set. */
@@ -40,7 +39,7 @@ export class Messages extends Resource<GuildMessageDto> {
       files,
     );
 
-    return this.remember(new GuildMessageDto(raw));
+    return this.remember(toMessage(raw));
   }
 
   /** Sends a message that replies to `message`. */
@@ -76,7 +75,7 @@ export class Messages extends Resource<GuildMessageDto> {
       typeof body === 'string' ? { content: body } : body,
     );
 
-    return this.remember(new GuildMessageDto(raw));
+    return this.remember(toMessage(raw));
   }
 
   async delete(channelId: string, messageId: string, reason?: string) {

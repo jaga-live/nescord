@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import type { Logger } from '@nescord/rest';
-import { GuildMemberDto, type GatewayPacket } from '@nescord/ws';
+import { toMember, type GatewayPacket } from '@nescord/ws';
 import IORedis from 'ioredis';
 import { MongoClient, type Db } from 'mongodb';
 import { createClient } from 'redis';
@@ -386,22 +386,18 @@ for (const [label, store, skip] of backends) {
   );
 
   flow('hand edits: remember, forget, clear and forgetGuild', async (b) => {
-    const member = new GuildMemberDto({
-      guild_id: 'g1',
-      user: user('1'),
-      roles: ['r1'],
-    });
+    const member = (guildId: string, userId: string) =>
+      toMember({ user: user(userId), roles: ['r1'] } as never, guildId);
 
-    await b.members.remember({ ...member, nick: 'by hand' });
-    await b.members.remember(
-      new GuildMemberDto({ guild_id: 'g1', user: user('2') }),
-    );
-    await b.members.remember(
-      new GuildMemberDto({ guild_id: 'g2', user: user('1') }),
-    );
+    await b.members.remember({ ...member('g1', '1'), nick: 'by hand' });
+    await b.members.remember({
+      ...member('g1', '2'),
+      permissions: undefined,
+    });
+    await b.members.remember(member('g2', '1'));
     assert.equal((await b.members.get('g1', '1', only))?.nick, 'by hand');
 
-    // DTOs carry `permissions: undefined`; every store drops it the same way.
+    // An `undefined` field is dropped the same way by every store.
     assert.equal(
       'permissions' in (await b.members.get('g1', '2', only))!,
       false,

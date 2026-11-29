@@ -1,48 +1,41 @@
-import { GuildMemberDto } from './guild-member.dto';
+import type {
+  GatewayMessageReactionAddDispatchData,
+  GatewayMessageReactionRemoveAllDispatchData,
+  GatewayMessageReactionRemoveEmojiDispatchData,
+} from 'discord-api-types/v10';
+import type { EmojiDto } from './emoji.dto';
+import { toMember, type GuildMemberDto } from './guild-member.dto';
+import { camelize, type CamelCased } from './util';
 
-export interface ReactionEmojiDto {
-  id: string | null;
-  name: string | null;
-  animated: boolean;
-}
+export type ReactionEmojiDto = EmojiDto;
 
-export class MessageReactionDto {
+/** `member` and `messageAuthorId` come with `messageReactionAdd` only. */
+export type MessageReactionDto = Omit<
+  CamelCased<GatewayMessageReactionAddDispatchData>,
+  'guildId' | 'member'
+> & {
   guildId: string | null;
-  channelId: string;
-  messageId: string;
-  userId: string;
-  messageAuthorId: string | null;
   member: GuildMemberDto | null;
-  emoji: ReactionEmojiDto;
-  burst: boolean;
+};
 
-  constructor(r: any) {
-    this.guildId = r.guild_id ?? null;
-    this.channelId = r.channel_id;
-    this.messageId = r.message_id;
-    this.userId = r.user_id;
-    this.messageAuthorId = r.message_author_id ?? null;
-    this.member = r.member
-      ? new GuildMemberDto({ ...r.member, guild_id: r.guild_id })
-      : null;
-    this.emoji = {
-      id: r.emoji?.id ?? null,
-      name: r.emoji?.name ?? null,
-      animated: !!r.emoji?.animated,
-    };
-    this.burst = !!r.burst;
-  }
-}
+export type MessageReactionRemoveAllDto = Omit<
+  CamelCased<GatewayMessageReactionRemoveAllDispatchData>,
+  'guildId'
+> & { guildId: string | null };
 
-export interface MessageReactionRemoveAllDto {
-  guildId: string | null;
-  channelId: string;
-  messageId: string;
-}
+export type MessageReactionRemoveEmojiDto = Omit<
+  CamelCased<GatewayMessageReactionRemoveEmojiDispatchData>,
+  'guildId'
+> & { guildId: string | null };
 
-export interface MessageReactionRemoveEmojiDto {
-  guildId: string | null;
-  channelId: string;
-  messageId: string;
-  emoji: ReactionEmojiDto;
+export function toReaction(
+  reaction: GatewayMessageReactionAddDispatchData,
+): MessageReactionDto {
+  const { guild_id: guildId, member } = reaction;
+
+  return {
+    ...camelize(reaction),
+    guildId: guildId ?? null,
+    member: member && guildId ? toMember(member, guildId) : null,
+  };
 }

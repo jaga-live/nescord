@@ -1,5 +1,5 @@
 import type { SendMessageBody } from '@nescord/rest';
-import { GuildMessageDto, UserDto } from '@nescord/ws';
+import { toMessage, toUser, type UserDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 /** Users by id. Filled from members, message authors and interactions. */
@@ -8,7 +8,7 @@ export class Users extends Resource<UserDto> {
   get(userId: string, options?: FetchOptions) {
     return this.cached(
       userId,
-      async () => new UserDto(await this.rest.user.get(userId)),
+      async () => toUser(await this.rest.user.get(userId)),
       options,
     );
   }
@@ -17,7 +17,7 @@ export class Users extends Resource<UserDto> {
   me(options?: FetchOptions) {
     return this.cached(
       '@me',
-      async () => new UserDto(await this.rest.user.getCurrent()),
+      async () => toUser(await this.rest.user.getCurrent()),
       options,
     );
   }
@@ -29,7 +29,7 @@ export class Users extends Resource<UserDto> {
       typeof body === 'string' ? { content: body } : body,
     );
 
-    return new GuildMessageDto(raw);
+    return toMessage(raw);
   }
 
   /** Writes a user into the cache. */

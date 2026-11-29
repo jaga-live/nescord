@@ -1,47 +1,34 @@
-export interface PermissionOverwriteDto {
-  id: string;
-  type: number;
-  allow: string;
-  deny: string;
-}
+import type {
+  APIChannel,
+  APIDMChannel,
+  APIGroupDMChannel,
+  APIOverwrite,
+} from 'discord-api-types/v10';
+import { camelize, type CamelCased, type Flat } from './util';
 
-export class GuildChannelDto {
-  id: string;
-  guildId: string;
-  name: string;
-  type: number;
-  topic: string | null;
-  parentId: string | null;
-  position: number;
-  lastMessageId: string | null;
-  nsfw: boolean;
-  rateLimitPerUser: number;
-  userLimit: number;
-  bitrate: number;
-  permissionOverwrites: PermissionOverwriteDto[];
-  rtcRegion: string | null;
+export type PermissionOverwriteDto = CamelCased<APIOverwrite>;
 
-  constructor(c: any) {
-    this.id = c.id;
-    this.guildId = c.guild_id ?? c.guildId ?? '';
-    this.name = c.name;
-    this.type = c.type;
-    this.topic = c.topic ?? null;
-    this.parentId = c.parent_id ?? null;
-    this.position = c.position ?? 0;
-    this.lastMessageId = c.last_message_id ?? null;
-    this.nsfw = !!c.nsfw;
-    this.rateLimitPerUser = c.rate_limit_per_user ?? 0;
-    this.userLimit = c.user_limit ?? 0;
-    this.bitrate = c.bitrate ?? 0;
-    this.permissionOverwrites = (c.permission_overwrites ?? []).map(
-      (o: any) => ({
-        id: o.id,
-        type: o.type,
-        allow: String(o.allow ?? ''),
-        deny: String(o.deny ?? ''),
-      }),
-    );
-    this.rtcRegion = c.rtc_region ?? null;
-  }
+type Channel = Flat<
+  CamelCased<Exclude<APIChannel, APIDMChannel | APIGroupDMChannel>>
+>;
+
+/**
+ * A channel or thread. Fields that only some channel types have are optional.
+ * Channels resolved from a slash command option carry only `id`, `name`,
+ * `type`, `permissions` and, for threads, `parentId` and `threadMetadata`.
+ */
+export type GuildChannelDto = Omit<Channel, 'guildId'> & {
+  /** `null` for a DM channel read over REST. */
+  guildId: string | null;
+  /** Resolved slash command options only: the invoking member's permissions there. */
+  permissions?: string;
+};
+
+export function toChannel(
+  channel: object,
+  guildId?: string | null,
+): GuildChannelDto {
+  const mapped = camelize(channel) as GuildChannelDto;
+
+  return { ...mapped, guildId: mapped.guildId ?? guildId ?? null };
 }

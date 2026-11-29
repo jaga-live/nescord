@@ -1,40 +1,9 @@
-export class EmojiDto {
-  id: string | null;
-  name: string | null;
-  animated: boolean;
-  available: boolean;
-  managed: boolean;
-  /** Roles allowed to use it; empty means everyone. */
-  roles: string[];
+import type { APIEmoji, APISticker } from 'discord-api-types/v10';
+import type { CamelCased } from './util';
 
-  constructor(e: any) {
-    this.id = e.id ?? null;
-    this.name = e.name ?? null;
-    this.animated = !!e.animated;
-    this.available = e.available ?? true;
-    this.managed = !!e.managed;
-    this.roles = e.roles ?? [];
-  }
-}
+export type EmojiDto = CamelCased<APIEmoji>;
 
-export class StickerDto {
-  id: string;
-  name: string;
-  description: string | null;
-  /** Autocomplete tags, comma separated. */
-  tags: string;
-  formatType: number;
-  available: boolean;
-
-  constructor(s: any) {
-    this.id = s.id;
-    this.name = s.name;
-    this.description = s.description ?? null;
-    this.tags = s.tags ?? '';
-    this.formatType = s.format_type;
-    this.available = s.available ?? true;
-  }
-}
+export type StickerDto = CamelCased<APISticker>;
 
 export interface GuildEmojisUpdateDto {
   guildId: string;

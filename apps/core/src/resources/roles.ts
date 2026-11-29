@@ -1,5 +1,5 @@
 import type { CreateRoleBody } from '@nescord/rest';
-import { GuildRoleDto } from '@nescord/ws';
+import { toRole, type GuildRoleDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 /**
@@ -15,7 +15,7 @@ export class Roles extends Resource<GuildRoleDto[]> {
       async () => {
         const raw = await this.rest.role.list(guildId);
 
-        return raw.map((r) => new GuildRoleDto({ ...r, guild_id: guildId }));
+        return raw.map((r) => toRole(r, guildId));
       },
       options,
     );
@@ -33,7 +33,7 @@ export class Roles extends Resource<GuildRoleDto[]> {
 
     await this.forget(guildId);
 
-    return new GuildRoleDto({ ...raw, guild_id: guildId });
+    return toRole(raw, guildId);
   }
 
   async edit(
@@ -46,7 +46,7 @@ export class Roles extends Resource<GuildRoleDto[]> {
 
     await this.forget(guildId);
 
-    return new GuildRoleDto({ ...raw, guild_id: guildId });
+    return toRole(raw, guildId);
   }
 
   async delete(guildId: string, roleId: string, reason?: string) {

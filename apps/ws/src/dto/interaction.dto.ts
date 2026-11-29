@@ -1,21 +1,28 @@
-import { GuildChannelDto } from './guild-channel.dto';
-import { GuildMemberDto, UserDto } from './guild-member.dto';
+import type {
+  APIInteraction,
+  APIApplicationCommandInteractionDataOption,
+  APIInteractionDataResolved,
+  APIMessage,
+  APIUser,
+} from 'discord-api-types/v10';
+import { toChannel, type GuildChannelDto } from './guild-channel.dto';
+import { toMember, toUser, type GuildMemberDto } from './guild-member.dto';
+import type { UserDto } from './guild-member.dto';
 import {
-  GuildMessageDto,
+  toMessage,
+  type GuildMessageDto,
   type MessageAttachmentDto,
 } from './guild-message.dto';
-import { GuildRoleDto } from './guild-role.dto';
-import { toAttachment } from './util';
+import { toRole, type GuildRoleDto } from './guild-role.dto';
+import { camelize, type CamelCased, type Flat } from './util';
 
-export interface InteractionOptionDto {
-  name: string;
-  /** 1 subcommand, 2 group, 3 string, 4 integer, 5 boolean, 6 user, 7 channel, 8 role, 9 mentionable, 10 number, 11 attachment. */
-  type: number;
-  value?: string | number | boolean;
-  /** Autocomplete: the option the user is typing in. */
-  focused?: boolean;
+type Interaction = Flat<CamelCased<APIInteraction>>;
+type Data = Flat<CamelCased<NonNullable<APIInteraction['data']>>>;
+type Option = Flat<CamelCased<APIApplicationCommandInteractionDataOption>>;
+
+export type InteractionOptionDto = Omit<Option, 'options'> & {
   options?: InteractionOptionDto[];
-}
+};
 
 /** Objects referenced by options, select menus or a context-menu target, keyed by id. */
 export interface InteractionResolvedDto {
@@ -27,126 +34,104 @@ export interface InteractionResolvedDto {
   messages: Record<string, GuildMessageDto>;
 }
 
-export interface InteractionDataDto {
-  /** Commands and autocomplete. */
-  commandId: string | null;
-  name: string | null;
-  /** 1 chat input, 2 user, 3 message. */
-  commandType: number | null;
-  /** Context-menu target. */
-  targetId: string | null;
+/**
+ * Discord's `data` for every interaction type in one object, so most fields are
+ * optional: `name` and `type` (command type) for commands, `customId` for
+ * components and modals.
+ */
+export type InteractionDataDto = Omit<
+  Data,
+  'options' | 'resolved' | 'values'
+> & {
   options: InteractionOptionDto[];
   resolved: InteractionResolvedDto;
-  /** Components and modals. */
-  customId: string | null;
-  componentType: number | null;
   /** Select menu choices. */
   values: string[];
-  /** Modal submit: input `customId` → value (select inputs give their values). */
-  fields: Record<string, string | string[]>;
-}
+  /** Modal submit: input `customId` → value. */
+  fields: Record<string, string | string[] | boolean | null>;
+};
 
-export class InteractionDto {
-  id: string;
-  applicationId: string;
-  /** 1 ping, 2 command, 3 component, 4 autocomplete, 5 modal submit. */
-  type: number;
-  token: string;
+export type InteractionDto = Omit<
+  Interaction,
+  'data' | 'member' | 'user' | 'message' | 'guildId' | 'channelId'
+> & {
   /** `null` in DMs. */
   guildId: string | null;
   channelId: string | null;
   /** The invoking user, in guilds and DMs alike. */
   user: UserDto;
-  /** `null` in DMs. */
+  /** `null` in DMs. `member.permissions` are theirs in this channel. */
   member: GuildMemberDto | null;
-  /** The invoking member's permissions in the channel, as a bitfield string. */
-  memberPermissions: string | null;
-  /** The bot's permissions in the channel, as a bitfield string. */
-  appPermissions: string;
-  locale: string | null;
-  guildLocale: string | null;
   /** The message a component was on. */
   message: GuildMessageDto | null;
   data: InteractionDataDto;
-  /** Raw Discord payload, for fields without a DTO. */
-  raw: unknown;
+};
 
-  constructor(i: any) {
-    const guildId = i.guild_id ?? null;
-    const d = i.data ?? {};
+export function toInteraction(interaction: APIInteraction): InteractionDto {
+  const i = interaction as Flat<APIInteraction>;
+  const guildId = i.guild_id ?? null;
+  const data = (i.data ?? {}) as Flat<NonNullable<APIInteraction['data']>>;
+  const invoker = i.member?.user ?? i.user ?? ({} as APIUser);
 
-    this.id = i.id;
-    this.applicationId = i.application_id;
-    this.type = i.type;
-    this.token = i.token;
-    this.guildId = guildId;
-    this.channelId = i.channel?.id ?? i.channel_id ?? null;
-    this.user = new UserDto(i.member?.user ?? i.user ?? {});
-    this.member = i.member
-      ? new GuildMemberDto({ ...i.member, guild_id: guildId })
-      : null;
-    this.memberPermissions = i.member?.permissions ?? null;
-    this.appPermissions = String(i.app_permissions ?? '0');
-    this.locale = i.locale ?? null;
-    this.guildLocale = i.guild_locale ?? null;
-    this.message = i.message ? new GuildMessageDto(i.message) : null;
-    this.data = {
-      commandId: (i.type === 2 || i.type === 4) && d.id ? d.id : null,
-      name: d.name ?? null,
-      commandType: d.type ?? null,
-      targetId: d.target_id ?? null,
-      options: d.options ?? [],
-      resolved: resolved(d.resolved ?? {}, guildId),
-      customId: d.custom_id ?? null,
-      componentType: d.component_type ?? null,
-      values: d.values ?? [],
-      fields: modalFields(d.components ?? []),
-    };
-    this.raw = i;
-  }
+  return {
+    ...(camelize(i) as unknown as InteractionDto),
+    guildId,
+    channelId: i.channel?.id ?? i.channel_id ?? null,
+    user: toUser(invoker),
+    member: i.member ? toMember(i.member, guildId ?? '') : null,
+    message: i.message ? toMessage(i.message as APIMessage) : null,
+    data: {
+      ...(camelize(data) as unknown as InteractionDataDto),
+      options: camelize(
+        'options' in data ? (data.options ?? []) : [],
+      ) as unknown as InteractionOptionDto[],
+      resolved: toResolved(
+        'resolved' in data ? data.resolved : undefined,
+        guildId ?? '',
+      ),
+      values: 'values' in data ? ((data.values as string[]) ?? []) : [],
+      fields: modalFields('components' in data ? data.components : []),
+    },
+  };
 }
 
-function resolved(r: any, guildId: string | null): InteractionResolvedDto {
+function toResolved(
+  resolved: (APIInteractionDataResolved & { messages?: object }) | undefined,
+  guildId: string,
+): InteractionResolvedDto {
+  const r: any = resolved ?? {};
   const map = <T>(o: any, f: (v: any, id: string) => T): Record<string, T> =>
     Object.fromEntries(
       Object.entries(o ?? {}).map(([id, v]) => [id, f(v, id)]),
     );
-  const guild = guildId ?? '';
 
   return {
-    users: map(r.users, (u) => new UserDto(u)),
-    members: map(
-      r.members,
-      (m, id) =>
-        new GuildMemberDto({ ...m, user: r.users?.[id], guild_id: guild }),
-    ),
-    roles: map(r.roles, (x) => new GuildRoleDto({ ...x, guild_id: guild })),
-    channels: map(
-      r.channels,
-      (c) => new GuildChannelDto({ guild_id: guild, ...c }),
-    ),
-    attachments: map(r.attachments, toAttachment),
-    messages: map(r.messages, (m) => new GuildMessageDto(m)),
+    users: map(r.users, toUser),
+    members: map(r.members, (m, id) => toMember(m, guildId, r.users?.[id])),
+    roles: map(r.roles, (x) => toRole(x, guildId)),
+    channels: map(r.channels, (c) => toChannel(c, guildId || null)),
+    attachments: map(r.attachments, (a) => camelize(a)),
+    messages: map(r.messages, toMessage),
   };
 }
 
-/** Collects text and select inputs from action rows and label components. */
-function modalFields(components: any[]): Record<string, string | string[]> {
-  const fields: Record<string, string | string[]> = {};
+/** Collects every input from action rows and label components. */
+function modalFields(components: any): InteractionDataDto['fields'] {
+  const fields: InteractionDataDto['fields'] = {};
   const visit = (c: any): void => {
     if (!c) {
       return;
     }
 
     if (c.custom_id && (c.value !== undefined || c.values !== undefined)) {
-      fields[c.custom_id] = c.value ?? c.values;
+      fields[c.custom_id] = c.value !== undefined ? c.value : c.values;
     }
 
     (c.components ?? []).forEach(visit);
     visit(c.component);
   };
 
-  components.forEach(visit);
+  (components ?? []).forEach(visit);
 
   return fields;
 }

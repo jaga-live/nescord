@@ -44,7 +44,7 @@
   "dependencies": {
     "@nescord/rest": "^1.0.0",
     "@nescord/ws": "^1.0.0-beta.12",
-    "discord-api-types": "^0.38.58"
+    "discord-api-types": "^0.38.60"
   },
   "peerDependencies": {
     "@types/node": ">=22"

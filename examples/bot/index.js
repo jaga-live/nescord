@@ -1,7 +1,7 @@
 const { bot, redisClient } = require('./bot');
 
 bot.on('ready', (ready) => {
-  console.log(`Logged in as ${ready.username} (shard ${ready.shardId})`);
+  console.log(`Logged in as ${ready.user.username} (shard ${ready.shardId})`);
 });
 
 bot.on('resumed', ({ shardId }) => console.log(`Shard ${shardId} resumed`));

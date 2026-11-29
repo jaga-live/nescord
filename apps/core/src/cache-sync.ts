@@ -98,22 +98,19 @@ export async function syncCache(
 ): Promise<void> {
   switch (type) {
     case EventType.GuildCreate: {
-      const {
-        roles,
-        channels,
-        members,
-        voiceStates,
-        threads,
-        large,
-        ...guild
-      } = data as Data<'guildCreate'>;
+      const guild = data as Data<'guildCreate'>;
+
+      // An outage stub has no data worth caching over what is already there.
+      if (guild.unavailable) {
+        return;
+      }
 
       await Promise.all([
         cache.guilds.remember(guild),
-        cache.roles.remember(guild.id, roles),
-        ...channels.map((c) => cache.channels.remember(c)),
-        ...members.map((m) => rememberMember(cache, m)),
-        ...voiceStates.map((v) => cache.voiceStates.remember(v)),
+        cache.roles.remember(guild.id, guild.roles),
+        ...guild.channels.map((c) => cache.channels.remember(c)),
+        ...guild.members.map((m) => rememberMember(cache, m)),
+        ...guild.voiceStates.map((v) => cache.voiceStates.remember(v)),
       ]);
 
       return;

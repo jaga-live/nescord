@@ -1,5 +1,5 @@
 import type { UpdateMemberBody } from '@nescord/rest';
-import { GuildMemberDto } from '@nescord/ws';
+import { toMember, type GuildMemberDto, type RawMember } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 const key = (guildId: string, userId: string) => `${guildId}:${userId}`;
@@ -19,22 +19,14 @@ export class Members extends Resource<GuildMemberDto> {
   async list(guildId: string, query?: { limit?: number; after?: string }) {
     const raw = await this.rest.member.list(guildId, query);
 
-    return Promise.all(
-      raw.map((m) =>
-        this.remember(new GuildMemberDto({ ...m, guild_id: guildId })),
-      ),
-    );
+    return Promise.all(raw.map((m) => this.remember(toMember(m, guildId))));
   }
 
   /** Members whose username or nickname starts with `query`, from Discord; each one is cached. */
   async search(guildId: string, query: string, limit?: number) {
     const raw = await this.rest.member.search(guildId, query, limit);
 
-    return Promise.all(
-      raw.map((m) =>
-        this.remember(new GuildMemberDto({ ...m, guild_id: guildId })),
-      ),
-    );
+    return Promise.all(raw.map((m) => this.remember(toMember(m, guildId))));
   }
 
   /** Edits nick, roles, voice state or timeout and caches the result. */
@@ -122,7 +114,7 @@ export class Members extends Resource<GuildMemberDto> {
     await this.store?.clear(`${guildId}:`);
   }
 
-  private async load(guildId: string, request: Promise<object>) {
-    return new GuildMemberDto({ ...(await request), guild_id: guildId });
+  private async load(guildId: string, request: Promise<RawMember>) {
+    return toMember(await request, guildId);
   }
 }

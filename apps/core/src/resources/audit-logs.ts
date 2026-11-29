@@ -1,5 +1,5 @@
 import type { AuditLogQuery } from '@nescord/rest';
-import { GuildAuditLogEntryDto } from '@nescord/ws';
+import { toAuditLogEntry, type GuildAuditLogEntryDto } from '@nescord/ws';
 import { Resource } from './resource';
 
 const key = (guildId: string, entryId: string) => `${guildId}:${entryId}`;
@@ -24,7 +24,7 @@ export class AuditLogs extends Resource<GuildAuditLogEntryDto> {
 
     return Promise.all(
       log.audit_log_entries.map((e) =>
-        this.remember(new GuildAuditLogEntryDto({ ...e, guild_id: guildId })),
+        this.remember(toAuditLogEntry(e, guildId)),
       ),
     );
   }

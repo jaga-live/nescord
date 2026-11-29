@@ -1,39 +1,24 @@
-export interface PresenceActivityDto {
-  id: string;
-  name: string;
-  type: number;
-  state: string | null;
-  details: string | null;
-  url: string | null;
-  createdAt: number;
-}
+import type {
+  GatewayActivity,
+  GatewayGuildMembersChunkPresence,
+  GatewayPresenceClientStatus,
+} from 'discord-api-types/v10';
+import { camelize, type CamelCased } from './util';
 
-export interface ClientStatusDto {
-  desktop?: string;
-  mobile?: string;
-  web?: string;
-}
+export type PresenceActivityDto = CamelCased<GatewayActivity>;
+export type ClientStatusDto = CamelCased<GatewayPresenceClientStatus>;
 
-export class PresenceUpdateDto {
+/** `user` is partial: often only its `id`. */
+export type PresenceUpdateDto = CamelCased<GatewayGuildMembersChunkPresence> & {
+  guildId: string;
+  /** Same as `user.id`. */
   userId: string;
-  guildId: string | null;
-  status: string;
-  clientStatus: ClientStatusDto;
-  activities: PresenceActivityDto[];
+};
 
-  constructor(p: any) {
-    this.userId = p.user?.id ?? p.user_id ?? '';
-    this.guildId = p.guild_id ?? null;
-    this.status = p.status ?? 'offline';
-    this.clientStatus = p.client_status ?? {};
-    this.activities = (p.activities ?? []).map((a: any) => ({
-      id: a.id ?? '',
-      name: a.name ?? '',
-      type: a.type ?? 0,
-      state: a.state ?? null,
-      details: a.details ?? null,
-      url: a.url ?? null,
-      createdAt: a.created_at ?? 0,
-    }));
-  }
+/** `guildId` is needed for presences nested in a guild payload, which carry none. */
+export function toPresence(
+  presence: GatewayGuildMembersChunkPresence & { guild_id?: string },
+  guildId = presence.guild_id ?? '',
+): PresenceUpdateDto {
+  return { ...camelize(presence), guildId, userId: presence.user?.id ?? '' };
 }

@@ -1,4 +1,4 @@
-import { VoiceStateDto } from '@nescord/ws';
+import { toVoiceState, type VoiceStateDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 const key = (guildId: string, userId: string) => `${guildId}:${userId}`;
@@ -15,10 +15,10 @@ export class VoiceStates extends Resource<VoiceStateDto> {
       key(guildId, userId),
       async () =>
         withoutMember(
-          new VoiceStateDto({
-            ...(await this.rest.guild.getVoiceState(guildId, userId)),
-            guild_id: guildId,
-          }),
+          toVoiceState(
+            await this.rest.guild.getVoiceState(guildId, userId),
+            guildId,
+          ),
         ),
       options,
     );

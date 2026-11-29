@@ -1,34 +1,13 @@
-export class GuildRoleDto {
-  id: string;
-  guildId: string;
-  name: string;
-  color: number;
-  hoist: boolean;
-  position: number;
-  permissions: string;
-  managed: boolean;
-  mentionable: boolean;
-  icon: string | null;
-  unicodeEmoji: string | null;
-  flags: number;
+import type { APIRole } from 'discord-api-types/v10';
+import { camelize, type CamelCased } from './util';
 
-  constructor(r: any) {
-    this.id = r.id;
-    this.guildId = r.guild_id ?? r.guildId ?? '';
-    this.name = r.name;
-    this.color = r.color ?? 0;
-    this.hoist = !!r.hoist;
-    this.position = r.position ?? 0;
-    this.permissions = String(r.permissions ?? '0');
-    this.managed = !!r.managed;
-    this.mentionable = !!r.mentionable;
-    this.icon = r.icon ?? null;
-    this.unicodeEmoji = r.unicode_emoji ?? null;
-    this.flags = r.flags ?? 0;
-  }
-}
+export type GuildRoleDto = CamelCased<APIRole> & { guildId: string };
 
 export interface GuildRoleDeleteDto {
   guildId: string;
   roleId: string;
+}
+
+export function toRole(role: APIRole, guildId: string): GuildRoleDto {
+  return { ...camelize(role), guildId };
 }

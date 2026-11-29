@@ -1,5 +1,5 @@
 import type { CreateChannelBody } from '@nescord/rest';
-import { GuildChannelDto } from '@nescord/ws';
+import { toChannel, type GuildChannelDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 /** Channels by id. Seeded by `guildCreate`, kept fresh by channel events. */
@@ -8,7 +8,7 @@ export class Channels extends Resource<GuildChannelDto> {
   get(channelId: string, options?: FetchOptions) {
     return this.cached(
       channelId,
-      async () => new GuildChannelDto(await this.rest.channel.get(channelId)),
+      async () => toChannel(await this.rest.channel.get(channelId)),
       options,
     );
   }
@@ -17,14 +17,12 @@ export class Channels extends Resource<GuildChannelDto> {
   async list(guildId: string) {
     const raw = await this.rest.channel.list(guildId);
 
-    return Promise.all(raw.map((c) => this.remember(new GuildChannelDto(c))));
+    return Promise.all(raw.map((c) => this.remember(toChannel(c, guildId))));
   }
 
   async create(guildId: string, body: CreateChannelBody, reason?: string) {
     return this.remember(
-      new GuildChannelDto(
-        await this.rest.channel.create(guildId, body, reason),
-      ),
+      toChannel(await this.rest.channel.create(guildId, body, reason), guildId),
     );
   }
 
@@ -35,9 +33,7 @@ export class Channels extends Resource<GuildChannelDto> {
     reason?: string,
   ) {
     return this.remember(
-      new GuildChannelDto(
-        await this.rest.channel.edit(channelId, body, reason),
-      ),
+      toChannel(await this.rest.channel.edit(channelId, body, reason)),
     );
   }
 

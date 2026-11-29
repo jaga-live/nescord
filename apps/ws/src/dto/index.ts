@@ -18,3 +18,5 @@ export * from './auto-moderation.dto';
 export * from './entitlement.dto';
 export * from './members-chunk.dto';
 export * from './interaction.dto';
+export { camelize } from './util';
+export type { CamelCased, Flat } from './util';

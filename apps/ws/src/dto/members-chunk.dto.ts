@@ -1,28 +1,27 @@
-import { GuildMemberDto } from './guild-member.dto';
-import { PresenceUpdateDto } from './presence.dto';
+import type { GatewayGuildMembersChunkDispatchData } from 'discord-api-types/v10';
+import { toMember, type GuildMemberDto } from './guild-member.dto';
+import { toPresence, type PresenceUpdateDto } from './presence.dto';
+import { camelize, type CamelCased } from './util';
 
-export class GuildMembersChunkDto {
-  guildId: string;
+export type GuildMembersChunkDto = Omit<
+  CamelCased<GatewayGuildMembersChunkDispatchData>,
+  'members' | 'presences'
+> & {
   members: GuildMemberDto[];
-  chunkIndex: number;
-  chunkCount: number;
-  /** Requested user ids that were not found. */
-  notFound: string[];
   /** Only when presences were requested. */
-  presences: PresenceUpdateDto[];
-  nonce: string | null;
+  presences?: PresenceUpdateDto[];
+};
 
-  constructor(c: any) {
-    this.guildId = c.guild_id;
-    this.members = (c.members ?? []).map(
-      (m: any) => new GuildMemberDto({ ...m, guild_id: c.guild_id }),
-    );
-    this.chunkIndex = c.chunk_index ?? 0;
-    this.chunkCount = c.chunk_count ?? 1;
-    this.notFound = (c.not_found ?? []).map(String);
-    this.presences = (c.presences ?? []).map(
-      (p: any) => new PresenceUpdateDto({ ...p, guild_id: c.guild_id }),
-    );
-    this.nonce = c.nonce ?? null;
-  }
+export function toMembersChunk(
+  chunk: GatewayGuildMembersChunkDispatchData,
+): GuildMembersChunkDto {
+  const { guild_id: guildId, presences } = chunk;
+
+  return {
+    ...(camelize(chunk) as unknown as GuildMembersChunkDto),
+    members: (chunk.members ?? []).map((m) => toMember(m, guildId)),
+    ...(presences && {
+      presences: presences.map((p) => toPresence(p, guildId)),
+    }),
+  };
 }

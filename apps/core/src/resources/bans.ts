@@ -1,4 +1,4 @@
-import { GuildBanDto } from '@nescord/ws';
+import { toBan, type GuildBanDto } from '@nescord/ws';
 import { Resource, type FetchOptions } from './resource';
 
 const key = (guildId: string, userId: string) => `${guildId}:${userId}`;
@@ -12,11 +12,7 @@ export class Bans extends Resource<GuildBanDto> {
   get(guildId: string, userId: string, options?: FetchOptions) {
     return this.cached(
       key(guildId, userId),
-      async () =>
-        new GuildBanDto({
-          ...(await this.rest.ban.get(guildId, userId)),
-          guild_id: guildId,
-        }),
+      async () => toBan(await this.rest.ban.get(guildId, userId), guildId),
       options,
     );
   }
@@ -28,11 +24,7 @@ export class Bans extends Resource<GuildBanDto> {
   ) {
     const raw = await this.rest.ban.list(guildId, query);
 
-    return Promise.all(
-      raw.map((b) =>
-        this.remember(new GuildBanDto({ ...b, guild_id: guildId })),
-      ),
-    );
+    return Promise.all(raw.map((b) => this.remember(toBan(b, guildId))));
   }
 
   /** Bans a user. `deleteMessageSeconds` removes their recent messages, up to 7 days. */

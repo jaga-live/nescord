@@ -53,10 +53,7 @@ test('guildDelete and guildMemberRemove only carry what Discord sends', () => {
     id: 'g1',
     unavailable: true,
   });
-  assert.deepEqual(map('GUILD_DELETE', { id: 'g1' }), {
-    id: 'g1',
-    unavailable: false,
-  });
+  assert.deepEqual(map('GUILD_DELETE', { id: 'g1' }), { id: 'g1' });
 
   const removed = map<'guildMemberRemove'>('GUILD_MEMBER_REMOVE', {
     guild_id: 'g1',
@@ -78,7 +75,9 @@ test('ready includes guild ids and resume details', () => {
     shard: [0, 2],
   });
 
-  assert.deepEqual(ready.guildIds, ['g1']);
+  assert.deepEqual(ready.guilds, [{ id: 'g1', unavailable: true }]);
+  assert.equal(ready.user.id, 'b1');
+  assert.equal(ready.application.id, 'a1');
   assert.equal(ready.sessionId, 's1');
   assert.equal(ready.resumeGatewayUrl, 'wss://resume');
   assert.equal(ready.shardCount, 2);
@@ -122,9 +121,11 @@ test('interactionCreate maps the user, member, options and resolved objects', ()
 
   assert.equal(i.user.id, 'u1');
   assert.equal(i.member?.guildId, 'g1');
-  assert.equal(i.memberPermissions, '8');
+  assert.equal(i.member?.permissions, '8');
+  assert.equal(i.appPermissions, '2048');
   assert.equal(i.channelId, 'c1');
-  assert.equal(i.data.commandId, 'cmd1');
+  assert.equal(i.data.id, 'cmd1');
+  assert.equal(i.data.type, 1);
   assert.equal(i.data.options[0].value, 'u2');
   assert.equal(i.data.resolved.users.u2.username, 'bob');
   assert.equal(i.data.resolved.members.u2.user.id, 'u2');
@@ -206,16 +207,15 @@ test('threads, scheduled events, automod, entitlements and poll votes are typed'
     answer_id: 2,
   });
 
-  assert.equal(thread.metadata.autoArchiveDuration, 1440);
-  assert.equal(thread.member?.threadId, 't1');
+  assert.equal(thread.threadMetadata?.autoArchiveDuration, 1440);
+  assert.equal(thread.member?.id, 't1');
   assert.equal(thread.member?.guildId, 'g1');
   assert.equal(sync.threads[0].guildId, 'g1');
   assert.equal(sync.members[0].guildId, 'g1');
-  assert.equal(event.location, 'Online');
-  assert.equal(execution.action.metadata.durationSeconds, 60);
+  assert.equal(event.entityMetadata?.location, 'Online');
+  assert.equal(execution.action.metadata?.durationSeconds, 60);
   assert.equal(execution.matchedKeyword, 'bad');
   assert.equal(entitlement.guildId, null);
-  assert.equal(entitlement.endsAt, null);
   assert.deepEqual(vote, {
     userId: 'u1',
     channelId: 'c1',
@@ -231,4 +231,123 @@ test('every event type except raw has a dispatch mapping', () => {
   }
 
   assert.equal(toEvent({ t: 'SOUNDBOARD_SOUNDS', s: 0, d: {} }), undefined);
+});
+
+test('fields without special handling arrive as Discord sent them, in camelCase', () => {
+  const update = map<'guildMemberUpdate'>('GUILD_MEMBER_UPDATE', {
+    guild_id: 'g1',
+    user: { id: 'u1', username: 'ann', primary_guild: null, clan: null },
+    roles: [],
+    banner: 'b',
+    joined_at: null,
+  });
+  const role = map<'roleUpdate'>('GUILD_ROLE_UPDATE', {
+    guild_id: 'g1',
+    role: {
+      id: 'r1',
+      colors: { primary_color: 1, secondary_color: null },
+      tags: { bot_id: 'b1', premium_subscriber: null },
+    },
+  });
+  const presence = map<'presenceUpdate'>('PRESENCE_UPDATE', {
+    guild_id: 'g1',
+    user: { id: 'u1' },
+    processed_at_timestamp: 1,
+    activities: [
+      {
+        name: 'Custom Status',
+        emoji: { name: '🎈' },
+        application_id: 'a1',
+        content_classification: {},
+      },
+    ],
+  });
+
+  // Nothing is invented for what the payload leaves out, internal keys are dropped.
+  assert.deepEqual(update, {
+    guildId: 'g1',
+    id: 'u1',
+    user: { id: 'u1', username: 'ann', primaryGuild: null },
+    roles: [],
+    banner: 'b',
+    joinedAt: null,
+  });
+  assert.deepEqual(role.colors, { primaryColor: 1, secondaryColor: null });
+  assert.deepEqual(role.tags, { botId: 'b1', premiumSubscriber: null });
+  assert.equal(presence.userId, 'u1');
+  assert.deepEqual(presence.activities, [
+    { name: 'Custom Status', emoji: { name: '🎈' }, applicationId: 'a1' },
+  ]);
+  assert.equal('processedAtTimestamp' in presence, false);
+});
+
+test('guildCreate fills the guild id into nested lists; ready drops user-client fields', () => {
+  const guild = map<'guildCreate'>('GUILD_CREATE', {
+    id: 'g1',
+    member_count: 1,
+    presences: [{ user: { id: 'u1' }, status: 'online' }],
+    emojis: [{ id: 'e1', require_colons: true }],
+    lazy: true,
+  });
+  const ready = map<'ready'>('READY', {
+    user: { id: 'b1' },
+    application: { id: 'a1' },
+    guilds: [],
+    user_settings: {},
+    relationships: [],
+  });
+
+  assert.equal(guild.presences[0].guildId, 'g1');
+  assert.equal(guild.emojis[0].requireColons, true);
+  assert.equal('lazy' in guild, false);
+  assert.equal('userSettings' in ready, false);
+  assert.equal('relationships' in ready, false);
+});
+
+test('resolved channels are not padded with fields Discord did not send', () => {
+  const i = map<'interactionCreate'>('INTERACTION_CREATE', {
+    id: 'i1',
+    application_id: 'a1',
+    type: 2,
+    token: 't',
+    guild_id: 'g1',
+    context: 0,
+    data: {
+      id: 'cmd1',
+      name: 'info',
+      type: 1,
+      resolved: {
+        channels: { c1: { id: 'c1', name: 'x', type: 0, permissions: '8' } },
+      },
+    },
+  });
+
+  assert.deepEqual(i.data.resolved.channels.c1, {
+    id: 'c1',
+    name: 'x',
+    type: 0,
+    permissions: '8',
+    guildId: 'g1',
+  });
+  assert.equal(i.context, 0);
+});
+
+test('modal checkboxes and empty radio groups keep their value', () => {
+  const i = map<'interactionCreate'>('INTERACTION_CREATE', {
+    id: 'i1',
+    application_id: 'a1',
+    type: 5,
+    token: 't',
+    user: { id: 'u1' },
+    data: {
+      custom_id: 'form',
+      components: [
+        { type: 18, component: { type: 23, custom_id: 'ok', value: false } },
+        { type: 18, component: { type: 21, custom_id: 'one', value: null } },
+      ],
+    },
+  });
+
+  assert.equal(i.data.customId, 'form');
+  assert.deepEqual(i.data.fields, { ok: false, one: null });
 });

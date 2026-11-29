@@ -766,3 +766,39 @@ test('handlers get the shard id and count; guilds.count() asks Discord', async (
   assert.equal(await b.guilds.count(), 1234);
   await b.stop();
 });
+
+test('guildUpdate keeps join date and member count; role lists and outage stubs are not cached', async () => {
+  const b = bot({ cache: { store: sharedMemory } });
+  const { dispatcher } = b as unknown as { dispatcher: Dispatcher };
+  const push = async (t: string, d: unknown) => {
+    dispatcher.push({ t, s: 0, d });
+    await dispatcher.idle();
+  };
+  const cached = () => b.guilds.get('g7', { cacheOnly: true });
+
+  await push('GUILD_CREATE', {
+    id: 'g7',
+    name: 'Before',
+    joined_at: '2026-01-01T00:00:00Z',
+    member_count: 12,
+    roles: [{ id: 'r1', name: 'mod' }],
+  });
+  await push('GUILD_UPDATE', {
+    id: 'g7',
+    name: 'After',
+    roles: [{ id: 'r1', name: 'mod' }],
+    emojis: [],
+    stickers: [],
+  });
+
+  assert.deepEqual(await cached(), {
+    id: 'g7',
+    name: 'After',
+    joinedAt: '2026-01-01T00:00:00Z',
+    memberCount: 12,
+  });
+
+  await push('GUILD_CREATE', { id: 'g7', unavailable: true });
+  assert.equal((await cached())?.name, 'After');
+  assert.equal((await b.roles.list('g7', { cacheOnly: true }))?.length, 1);
+});

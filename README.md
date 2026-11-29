@@ -77,6 +77,10 @@ createBot({
 - **Retries:** the gateway sends events in batches and retries a failed batch with exponential backoff (4 retries, 0.2 s up to 2 s), then drops it and counts it. While requests are in flight it buffers at most 20,000 packets, so a worker outage cannot run the gateway out of memory.
 - **Rate limits:** `@discordjs/rest` queues per route and waits out 429s, but only within one process. The `rest` role gives every worker one shared limiter.
 
+## Event data
+
+Handlers and resources get Discord's own fields in camelCase, typed from [`discord-api-types`](https://github.com/discordjs/discord-api-types), so `message.referencedMessage` or `role.colors.primaryColor` are there as Discord documents them. A field Discord leaves out stays out. nescord adds only a few ids such as `guildId` (`null` in DMs); the [full list](apps/ws/README.md#event-data) is in the gateway README.
+
 ## Resources
 
 Reads are cache-first; mutations call Discord and update the cache.
@@ -99,7 +103,7 @@ Events update the cache before your handlers run, so a handler already sees the 
 | Event | Cache |
 |---|---|
 | `guildCreate` | guild, its channels, its roles, the members Discord sends, their users, voice states |
-| `guildUpdate` / `guildDelete` | guild updated / guild, roles and members removed (an outage keeps them) |
+| `guildUpdate` / `guildDelete` | guild updated (join date and member count kept) / guild, roles and members removed (an outage keeps them) |
 | `channelCreate`, `channelUpdate` / `channelDelete`, `threadDelete` | channel stored / removed |
 | `roleCreate`, `roleUpdate`, `roleDelete` | the guild's role list is removed and reloads on the next read |
 | `guildMemberAdd`, `guildMemberUpdate`, `guildMembersChunk` | member and user stored |

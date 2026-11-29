@@ -1,19 +1,23 @@
-import { GuildMemberDto } from './guild-member.dto';
+import type { GatewayTypingStartDispatchData } from 'discord-api-types/v10';
+import { toMember, type GuildMemberDto } from './guild-member.dto';
+import { camelize, type CamelCased } from './util';
 
-export class TypingStartDto {
+export type TypingStartDto = Omit<
+  CamelCased<GatewayTypingStartDispatchData>,
+  'guildId' | 'member'
+> & {
   guildId: string | null;
-  channelId: string;
-  userId: string;
   member: GuildMemberDto | null;
-  timestamp: number;
+};
 
-  constructor(t: any) {
-    this.guildId = t.guild_id ?? null;
-    this.channelId = t.channel_id;
-    this.userId = t.user_id;
-    this.member = t.member
-      ? new GuildMemberDto({ ...t.member, guild_id: t.guild_id })
-      : null;
-    this.timestamp = t.timestamp ?? Math.floor(Date.now() / 1000);
-  }
+export function toTypingStart(
+  typing: GatewayTypingStartDispatchData,
+): TypingStartDto {
+  const { guild_id: guildId, member } = typing;
+
+  return {
+    ...camelize(typing),
+    guildId: guildId ?? null,
+    member: member && guildId ? toMember(member, guildId) : null,
+  };
 }

@@ -42,7 +42,8 @@
   ],
   "dependencies": {
     "@discordjs/rest": "^2.5.0",
-    "@discordjs/ws": "^2.0.2"
+    "@discordjs/ws": "^2.0.2",
+    "discord-api-types": "^0.38.60"
   },
   "peerDependencies": {
     "@types/node": ">=22"

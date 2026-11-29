@@ -1,71 +1,53 @@
-import { GuildChannelDto } from './guild-channel.dto';
-import { GuildMemberDto } from './guild-member.dto';
-import { GuildRoleDto } from './guild-role.dto';
-import { ThreadDto } from './thread.dto';
-import { VoiceStateDto } from './voice.dto';
+import type {
+  APIGuild,
+  GatewayGuildCreateDispatchData,
+  GatewayGuildDeleteDispatchData,
+} from 'discord-api-types/v10';
+import type { EmojiDto, StickerDto } from './emoji.dto';
+import { toChannel, type GuildChannelDto } from './guild-channel.dto';
+import { toMember, type GuildMemberDto } from './guild-member.dto';
+import { toRole, type GuildRoleDto } from './guild-role.dto';
+import { toPresence, type PresenceUpdateDto } from './presence.dto';
+import type { GuildScheduledEventDto } from './scheduled-event.dto';
+import { toThread, type ThreadDto } from './thread.dto';
+import { camelize, type CamelCased } from './util';
+import { toVoiceState, type VoiceStateDto } from './voice.dto';
 
-/** A server. Cached by `bot.guilds`. */
-export class GuildDto {
-  id: string;
-  name: string;
-  description: string | null;
-  icon: string | null;
-  banner: string | null;
-  features: string[];
-  joinedAt: string | null;
-  ownerId: string;
-  preferredLocale: string;
-  memberCount: number | null;
-  maxMembers: number | null;
-  verificationLevel: number;
-  premiumTier: number;
-  premiumSubscriptionCount: number;
-  mfaLevel: number;
-  afkChannelId: string | null;
-  afkTimeout: number;
-  systemChannelId: string | null;
-  systemChannelFlags: number;
-  rulesChannelId: string | null;
-  publicUpdatesChannelId: string | null;
-  defaultMessageNotifications: number;
-  explicitContentFilter: number;
+type GatewayGuild = CamelCased<GatewayGuildCreateDispatchData>;
+
+/**
+ * A server, as cached by `bot.guilds`. Its roles are in `bot.roles` and its
+ * channels in `bot.channels`.
+ */
+export type GuildDto = Omit<
+  CamelCased<APIGuild>,
+  'roles' | 'emojis' | 'stickers'
+> & {
+  /** When the bot joined. Only `guildCreate` sends it; the cache keeps it. */
+  joinedAt?: string;
+  /** Member total at the time of `guildCreate`; the cache keeps it. */
+  memberCount?: number;
   unavailable?: boolean;
+};
 
-  constructor(g: any) {
-    this.id = g.id;
-    this.name = g.name;
-    this.description = g.description ?? null;
-    this.icon = g.icon ?? null;
-    this.banner = g.banner ?? null;
-    this.features = g.features ?? [];
-    this.joinedAt = g.joined_at ?? null;
-    this.ownerId = g.owner_id;
-    this.preferredLocale = g.preferred_locale;
-    this.memberCount = g.member_count ?? null;
-    this.maxMembers = g.max_members ?? null;
-    this.verificationLevel = g.verification_level;
-    this.premiumTier = g.premium_tier;
-    this.premiumSubscriptionCount = g.premium_subscription_count ?? 0;
-    this.mfaLevel = g.mfa_level;
-    this.afkChannelId = g.afk_channel_id ?? null;
-    this.afkTimeout = g.afk_timeout ?? 0;
-    this.systemChannelId = g.system_channel_id ?? null;
-    this.systemChannelFlags = g.system_channel_flags ?? 0;
-    this.rulesChannelId = g.rules_channel_id ?? null;
-    this.publicUpdatesChannelId = g.public_updates_channel_id ?? null;
-    this.defaultMessageNotifications = g.default_message_notifications;
-    this.explicitContentFilter = g.explicit_content_filter;
-    this.unavailable = g.unavailable;
-  }
-}
+/** `guildUpdate` payload: the guild with its full role, emoji and sticker lists. */
+export type GuildUpdateDto = GuildDto & {
+  roles: GuildRoleDto[];
+  emojis: EmojiDto[];
+  stickers: StickerDto[];
+};
 
 /**
  * `guildCreate` payload: the guild plus what Discord sends with it. nescord
- * seeds the channel, role and member caches from it, then caches the guild
- * without these lists.
+ * seeds the channel, role, member and voice state caches from it, then caches
+ * the guild without these lists. During an outage Discord may send only `id`
+ * and `unavailable`, with empty lists.
  */
-export class GuildCreateDto extends GuildDto {
-  roles: GuildRoleDto[];
+export type GuildCreateDto = GuildUpdateDto & {
+  joinedAt: string;
+  memberCount: number;
+  /** More members than the gateway's large threshold. */
+  large: boolean;
   channels: GuildChannelDto[];
   /** Active threads the bot can see. */
   threads: ThreadDto[];
@@ -73,35 +55,43 @@ export class GuildCreateDto extends GuildDto {
   members: GuildMemberDto[];
   /** Members in voice channels right now. */
   voiceStates: VoiceStateDto[];
-  /** More members than the gateway's large threshold. */
-  large: boolean;
-
-  constructor(g: any) {
-    super(g);
-
-    const withGuild = (x: any) => ({ ...x, guild_id: g.id });
-
-    this.roles = (g.roles ?? []).map(
-      (r: any) => new GuildRoleDto(withGuild(r)),
-    );
-    this.channels = (g.channels ?? []).map(
-      (c: any) => new GuildChannelDto(withGuild(c)),
-    );
-    this.threads = (g.threads ?? []).map(
-      (t: any) => new ThreadDto(withGuild(t)),
-    );
-    this.members = (g.members ?? []).map(
-      (m: any) => new GuildMemberDto(withGuild(m)),
-    );
-    this.voiceStates = (g.voice_states ?? []).map(
-      (v: any) => new VoiceStateDto(withGuild(v)),
-    );
-    this.large = !!g.large;
-  }
-}
+  /** Needs the GuildPresences intent. */
+  presences: PresenceUpdateDto[];
+  stageInstances: GatewayGuild['stageInstances'];
+  guildScheduledEvents: GuildScheduledEventDto[];
+  soundboardSounds: GatewayGuild['soundboardSounds'];
+};
 
 /** `unavailable` is true during a Discord outage; absent means the bot left or was removed. */
-export interface GuildDeleteDto {
-  id: string;
-  unavailable: boolean;
+export type GuildDeleteDto = CamelCased<GatewayGuildDeleteDispatchData>;
+
+export function toGuildUpdate(guild: APIGuild): GuildUpdateDto {
+  const mapped = camelize(guild) as unknown as GuildUpdateDto;
+
+  return {
+    ...mapped,
+    roles: (guild.roles ?? []).map((r) => toRole(r, guild.id)),
+    emojis: mapped.emojis ?? [],
+    stickers: mapped.stickers ?? [],
+  };
+}
+
+export function toGuildCreate(
+  guild: GatewayGuildCreateDispatchData,
+): GuildCreateDto {
+  const { id } = guild;
+  const mapped = camelize(guild) as unknown as GuildCreateDto;
+
+  return {
+    ...mapped,
+    ...toGuildUpdate(guild),
+    channels: (guild.channels ?? []).map((c) => toChannel(c, id)),
+    threads: (guild.threads ?? []).map((t) => toThread(t, id)),
+    members: (guild.members ?? []).map((m) => toMember(m, id)),
+    voiceStates: (guild.voice_states ?? []).map((v) => toVoiceState(v, id)),
+    presences: (guild.presences ?? []).map((p) => toPresence(p, id)),
+    stageInstances: mapped.stageInstances ?? [],
+    guildScheduledEvents: mapped.guildScheduledEvents ?? [],
+    soundboardSounds: mapped.soundboardSounds ?? [],
+  };
 }

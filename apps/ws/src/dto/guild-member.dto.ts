@@ -1,60 +1,48 @@
-export class UserDto {
-  id: string;
-  username: string;
-  globalName: string | null;
-  discriminator: string;
-  avatar: string | null;
-  banner: string | null;
-  bot: boolean;
-  system: boolean;
+import type { APIGuildMember, APIUser } from 'discord-api-types/v10';
+import { camelize, type CamelCased } from './util';
 
-  constructor(u: any) {
-    this.id = u.id;
-    this.username = u.username;
-    this.globalName = u.global_name ?? u.globalName ?? null;
-    this.discriminator = u.discriminator ?? '0';
-    this.avatar = u.avatar ?? null;
-    this.banner = u.banner ?? null;
-    this.bot = !!u.bot;
-    this.system = !!u.system;
-  }
-}
+export type UserDto = CamelCased<APIUser>;
 
-export class GuildMemberDto {
-  guildId: string;
-  user: UserDto;
-  /** Convenience alias for `user.id`. */
-  id: string;
-  nick: string | null;
-  /** Guild-specific avatar override. */
-  avatar: string | null;
-  roles: string[];
-  joinedAt: string | null;
-  premiumSince: string | null;
-  pending: boolean;
-  flags: number;
-  permissions?: string;
-  communicationDisabledUntil: string | null;
+type Member = CamelCased<APIGuildMember>;
 
-  constructor(m: any) {
-    const userPayload = m.user ?? {};
+/** A guild member. `deaf` and `mute` are missing from some events. */
+export type GuildMemberDto = Omit<Member, 'user' | 'deaf' | 'mute'> &
+  Partial<Pick<Member, 'deaf' | 'mute'>> & {
+    guildId: string;
+    user: UserDto;
+    /** Same as `user.id`. */
+    id: string;
+    /** Interactions only: the member's permissions in that channel, as a bitfield string. */
+    permissions?: string;
+  };
 
-    this.user = new UserDto(userPayload);
-    this.id = userPayload.id ?? m.id;
-    this.guildId = m.guild_id ?? m.guildId ?? '';
-    this.nick = m.nick ?? null;
-    this.avatar = m.avatar ?? null;
-    this.roles = m.roles ?? [];
-    this.joinedAt = m.joined_at ?? null;
-    this.premiumSince = m.premium_since ?? null;
-    this.pending = !!m.pending;
-    this.flags = m.flags ?? 0;
-    this.permissions = m.permissions;
-    this.communicationDisabledUntil = m.communication_disabled_until ?? null;
-  }
-}
+/** What Discord sends for a member: some payloads leave out `user`, `deaf` or `mute`. */
+export type RawMember = Omit<APIGuildMember, 'user' | 'deaf' | 'mute'> &
+  Partial<Pick<APIGuildMember, 'user' | 'deaf' | 'mute'>> & {
+    permissions?: string;
+  };
 
 export interface GuildMemberRemoveDto {
   guildId: string;
   user: UserDto;
+}
+
+export function toUser(user: APIUser): UserDto {
+  return camelize(user);
+}
+
+/** `user` is needed when the payload has none, e.g. a message's author. */
+export function toMember(
+  member: RawMember,
+  guildId: string,
+  user: APIUser | undefined = member.user,
+): GuildMemberDto {
+  const mapped = camelize(user ?? ({} as APIUser));
+
+  return {
+    ...(camelize(member) as Omit<GuildMemberDto, 'guildId' | 'user' | 'id'>),
+    guildId,
+    user: mapped,
+    id: mapped.id,
+  };
 }
