@@ -1,5 +1,5 @@
 import { parseDuration, type Duration } from './duration';
-import type { CacheSetOptions, CacheStore } from './store';
+import type { CacheSetOptions, CacheStore, CounterState } from './store';
 
 export interface MemoryStoreOptions {
   /** Maximum number of entries. The least recently used entry is evicted first. Default 10,000. */
@@ -155,6 +155,23 @@ export class MemoryStore implements CacheStore {
         this.entries.delete(key);
       }
     }
+  }
+
+  async increment(key: string, ttl: Duration, by = 1): Promise<CounterState> {
+    const current = this.read(key);
+
+    if (current === undefined && by < 0) {
+      return { count: 0, ttl: 0 };
+    }
+
+    const live = current === undefined ? undefined : this.entries.get(key);
+    const count = (Number(current) || 0) + by;
+    const ttlMs = parseDuration(ttl);
+    const expiresAt = live?.expiresAt ?? (ttlMs > 0 ? this.now() + ttlMs : 0);
+
+    this.write(key, count, expiresAt);
+
+    return { count, ttl: expiresAt ? expiresAt - this.now() : 0 };
   }
 
   async close(): Promise<void> {

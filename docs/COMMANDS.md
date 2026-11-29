@@ -27,7 +27,7 @@ const bot = createBot({
   token: process.env.DISCORD_BOT_TOKEN!,
   commands: {
     path: path.join(__dirname, 'commands'), // ESM: import.meta.dirname; also accepts an array
-    text: { prefix: ['!', '.'] }, // one string, several, or (guildId) => prefixes (can be async); @Bot mentions work by default
+    text: { prefix: ['!', '.'] }, // one string, several, or (message) => prefixes (can be async); @Bot mentions work by default
     onError: (err, ctx) => ctx.followUp({ content: 'Something broke', ephemeral: true }),
   },
 });
@@ -119,8 +119,8 @@ A subcommand's name is its key. A command has either `options` + `run` or `subco
 | `option.string(desc, { required, minLength, maxLength, choices })` | `string` (or the choice values) | a word or `"quoted text"`; the last string option takes the rest of the line; choices match value or label |
 | `option.integer` / `option.number` (`min`, `max`, `choices`) | `number` | `42`, `-1.5` |
 | `option.boolean` | `boolean` | yes/no, true/false, on/off, 1/0 |
-| `option.user` | `UserDto` | `@user` or id |
-| `option.member` | `GuildMemberDto` | `@user` or id, must be in the guild |
+| `option.user` | `UserDto` | `@user`, id, or a member's exact name |
+| `option.member` | `GuildMemberDto` | `@user`, id, or exact username, display name or nickname; must be in the guild |
 | `option.channel(desc, { types })` | `GuildChannelDto` | `#channel` or id, same guild |
 | `option.role` | `GuildRoleDto` | `@role` or id |
 | `option.attachment` | `MessageAttachmentDto` | the message's attachments, in order |
@@ -129,13 +129,26 @@ Required options come before optional ones. Bad text input answers with the erro
 
 ## Context
 
-`ctx.reply(body)` answers (later calls send follow-ups), `ctx.defer({ ephemeral })` shows "thinking…" for slash and typing for text, `ctx.followUp(body)`. Bodies are a string or a message body plus `ephemeral` (slash only). Mentions are blocked unless you set `allowed_mentions`.
+Answers:
 
-Also: `ctx.source` (`'slash' | 'text'`), `ctx.name` (`'ticket create'`), `ctx.options`, `ctx.guildId`, `ctx.channelId`, `ctx.user`, `ctx.member`, `ctx.bot`, `ctx.replied`, and the raw `ctx.interaction` or `ctx.message`.
+- `ctx.reply(body)` answers the command; later calls send follow-ups. Text commands reply to the user's message.
+- `ctx.send(body)`: for text commands, a plain message in the channel instead of a reply; for slash, the same as `reply`.
+- `ctx.editReply(body)` changes the first answer, `ctx.deleteReply()` removes it, `ctx.followUp(body)` adds another.
+- `ctx.defer({ ephemeral })` shows "thinking…" for slash and typing for text. Or set `defer: true | 'ephemeral'` on a command, subcommand or `commands.defer` and nescord does it before `run`.
+- `ctx.showModal(modal)` opens a modal (slash only, as the first answer). The submit arrives as an `interactionCreate` event; answer it with `bot.respond(interaction, { type: 4, data })`.
+- `run` may also return a string or message body instead of calling `reply`: `run: () => 'pong'`. It is sent only when nothing answered yet, and a sent message you return (it has an `id`) is not sent again.
+
+Bodies are a string or a message body plus `ephemeral` (slash only; text commands reply normally). Mentions are blocked unless you set `allowed_mentions`.
+
+Also: `ctx.source` (`'slash' | 'text'`), `ctx.name`, `ctx.path`, `ctx.prefix` (what the user typed: `'!'`, `''`, the mention, or `'/'`), `ctx.command`, `ctx.category`, `ctx.meta` (see Metadata), `ctx.options`, `ctx.guildId`, `ctx.channelId`, `ctx.user`, `ctx.member`, `ctx.bot`, `ctx.replied`, `ctx.shardId`, `ctx.shardCount`, and the raw `ctx.interaction` or `ctx.message`.
 
 ## Slash or text only
 
 `slash: false` or `text: false` on a command, group or subcommand. A text call to a slash-only subcommand answers "Use `/ticket admin purge` instead".
+
+## Turning commands off
+
+`enabled: false` on a command, group or subcommand removes it: it is not registered as a slash command and text calls treat it as unknown. Use it for features behind a flag (`enabled: Boolean(process.env.MUSIC_KEY)`). To turn a command off for one server, use a `before` hook instead.
 
 ## Permissions
 
@@ -144,23 +157,135 @@ Also: `ctx.source` (`'slash' | 'text'`), `ctx.name` (`'ticket create'`), `ctx.op
 - `permissions.bot` is checked in the channel before `run`.
 - Permissions are names (`'BanMembers'`) or flags (`PermissionFlagsBits.BanMembers`). `PermissionFlagsBits`, `ChannelType` and `GatewayIntentBits` are re-exported from `discord-api-types`, so autocomplete and values always match Discord's.
 
-## Checks
+## Checks inside a command
 
-Commands decide what to do; nescord gives you the checks. `Checks` has static helpers that read the cache first and call Discord only on a miss, and they only return yes or no:
+Commands decide what to do; nescord gives you yes/no checks. They read the cache first and call Discord only on a miss.
 
 ```ts
-import { Checks, PermissionFlagsBits } from '@nescord/core';
+const { user } = ctx.options;
 
-if (!(await Checks.botOutranks(ctx.bot, ctx.guildId, target.id))) {
-  return ctx.reply({ content: 'My role is below theirs.', ephemeral: true });
-}
+// One message for every case:
+if (!(await ctx.canModerate(user))) return ctx.reply({ content: "You can't ban them.", ephemeral: true });
+
+// Or a message per case, with the single checks canModerate is made of:
+if (await ctx.isGuildOwner(user)) return ctx.reply("The owner can't be banned.");
+if (!(await ctx.outranks(user))) return ctx.reply('Their role is above or equal to yours.');
+if (!(await ctx.botOutranks(user))) return ctx.reply('Their role is above or equal to mine.');
 ```
 
-`isGuildOwner`, `highestRole` (owner is `Infinity`), `outranks(actor, target)`, `botOutranks(target)` and `hasPermissions(user, [..], channelId?)`. Checks like "is the bot owner" or "is this server allowed" are your own code: call your function at the top of `run`.
+| On `ctx` | True when |
+|---|---|
+| `hasPermission(perms, channelId?)` | the user has all of them, in this channel unless another is given |
+| `botHasPermission(perms, channelId?)` | the bot has all of them |
+| `isGuildOwner(target?)` | `target` (default: the user) owns the server |
+| `outranks(target)` | the user's highest role is above `target`'s |
+| `botOutranks(target)` | the bot's highest role is above `target`'s |
+| `outranksRole(role)` | `role` is below the user's highest role |
+| `botOutranksRole(role)` | `role` is below the bot's highest role |
+| `canModerate(target)` | `target` is not the user, the owner or the bot, and `outranks` and `botOutranks` both hold |
+| `canManageRole(role)` | the role exists, isn't `@everyone` or managed (`role.managed`), and `outranksRole` and `botOutranksRole` both hold |
+
+Targets are a user, member, role or id. In DMs every server check is false. Roles compare the way Discord does: by position, and on a tie the older role is higher. The owner outranks everyone; users who aren't members count as having no roles. Slash commands read permissions from the interaction (no lookups); text commands compute them from the cache.
+
+Outside commands, `Checks` has the same as static functions taking `(bot, guildId, ...)`: `isGuildOwner`, `highestRole` (owner is `Infinity`), `outranks(actor, target)`, `botOutranks(target)`, `outranksRole(actor, role)`, `botOutranksRole(role)`, `hasPermission(user, perms, channelId?)`, `canModerate(actor, target)` and `canManageRole(actor, role)`.
+
+## Before and after hooks
+
+`before` runs once the command is found, before permission checks, options and the cooldown, so it can silence a command entirely. It stops the command when it returns `false` or when it answered the user; anything else lets it run. `commands.before` runs first, then the command's, the group's and the subcommand's:
+
+```ts
+createBot({
+  commands: {
+    before: async (ctx) => {
+      if (await isIgnoredChannel(ctx.channelId)) return false; // silent
+      if (ctx.meta.premium && !(await isPremium(ctx.guildId))) {
+        return ctx.reply({ content: 'This is a premium command.', ephemeral: true }); // answered: stops
+      }
+    },
+    after: (ctx, { ms, error }) => metrics.record(ctx.name, ms, error),
+  },
+});
+
+export default command({
+  name: 'admin',
+  description: 'Owner tools',
+  before: (ctx) => ctx.user.id === OWNER_ID || ctx.reply('Owner only'), // every subcommand
+  subcommands: { /* ... */ },
+});
+```
+
+Hooks get the context without `options` (they are read afterwards). `after` runs once `run` finished or failed, with `ms` (time spent in `run`, rounded) and the `error`, if any. The timing is one clock read before and one after `run`, and only happens when `after` is set. Commands stopped before `run` (hooks, permissions, options, cooldown) don't reach `after`.
+
+## Metadata
+
+Everything you put on a definition stays readable at run time, so hooks, help commands and dashboards can rely on it:
+
+- `ctx.command` is the top-level definition as you wrote it (`name`, `description`, `aliases`, `category`, `permissions`, ...).
+- `ctx.name` (`'ticket create'`), `ctx.path` (`['ticket', 'create']`), `ctx.category`, and `ctx.meta`: `meta` of the command, group and subcommand merged, lower levels winning.
+- `bot.commands.allLeaves()` (and `bot.commands.leaf(path)`) lists every runnable command with `path`, `description` (the subcommand's own), `category`, `meta`, `options`, `slash`, `text`, `userPermissions`, `botPermissions` (bigints, all levels added up), `cooldowns` and `defer`.
+
+Leaves and `meta` are frozen: they are shared by every run, so they can't be changed by accident.
+
+## Cooldowns
+
+```ts
+cooldown: 5,                                      // one use per 5 s, for each user in each server
+cooldown: { seconds: 60, uses: 3 },               // three per minute
+cooldown: { seconds: 30, per: 'guild' },          // the whole server shares one window
+cooldown: { seconds: 10, per: ['channel', 'user'] }, // each user in each channel
+cooldown: [                                       // all must allow the use
+  { seconds: 10, uses: 3 },                       //   3 per 10 s per user
+  { seconds: 60, uses: 50, per: 'guild' },        //   and 50 per minute per server
+],
+```
+
+`per` combines `'user'`, `'channel'` and `'guild'` (default `['guild', 'user']`); `'user'` alone is one window for a user across every server, `'global'` one for everyone. In DMs the DM channel stands in for the server. With several windows, a use refused by one is taken back from the others, so it counts nowhere.
+
+A cooldown on a command is shared by its subcommands; a subcommand with its own gets its own. Uses are counted in `commands.store`, which defaults to `cache.store` (keys under `command`), else memory. Workers always share it: they refuse to start with a memory store when any command has a cooldown, and the cache itself must be Redis or MongoDB on workers anyway. Counting is one atomic step on stores that implement `increment` (memory, Redis, MongoDB); other stores read then write. Several `all` processes (one per shard range) with the memory store only agree on windows tied to a server or channel, and nescord logs a warning otherwise. Exemptions or tiered limits are your own code in a `before` hook.
 
 ## Prefixes
 
-`commands.text.prefix` takes a string, a list, or a function of the guild id (sync or async), so a bot with per-server prefixes reads its own database there. nescord doesn't store prefixes. DMs get an empty guild id.
+`commands.text.prefix` takes a string, a list, or a function of the message (sync or async), so prefixes can depend on the server, the channel or the member:
+
+```ts
+text: {
+  prefix: async (message) => {
+    const settings = await db.settings(message.guildId);
+    // Moderators may skip the prefix.
+    return settings.noPrefixForMods && isMod(message.member) ? [settings.prefix, ''] : settings.prefix;
+  },
+},
+```
+
+`''` accepts commands with no prefix, so ordinary messages that start with a command name run it (keep it for servers that turned it on). When several match, the longest wins. A bot mention is matched too unless `mention: false`; `ctx.prefix` is then `'<@id> '`, so help text built from it reads "@Bot ping". nescord doesn't store prefixes. DMs have no guild id.
+
+## Unknown text commands and custom answers
+
+`commands.text.onUnknown(message, { prefix, name, args })` runs when a prefix matched but no command has that name: custom replies, keyword triggers, "did you mean". With an empty prefix every message reaches it, so check `prefix` there.
+
+Every answer nescord gives on its own can be replaced through `commands.messages`. Each one gets the context and details, and returns a message, or `null` to stay silent:
+
+```ts
+messages: {
+  // !ticket purge, when ticket has no purge
+  unknownSubcommand: (ctx, { given, usages }) =>
+    `\`${given}\` isn't a ${ctx.name} command. Try:\n${usages.map((u) => `\`${ctx.prefix}${u}\``).join('\n')}`,
+  missingPermissions: (ctx, { who, missing }) => ({ content: `${who === 'user' ? 'You' : 'I'} need ${missing.join(', ')}`, ephemeral: true }),
+  cooldown: (ctx, { retryAfter }) => ({ content: `Try again in ${Math.ceil(retryAfter / 1000)}s`, ephemeral: true }),
+},
+```
+
+| Key | When |
+|---|---|
+| `unknownSubcommand` | text: no subcommand given, or one that doesn't exist |
+| `slashOnly` | text: the subcommand is `text: false` |
+| `invalidOption` | an option is missing or not valid (text also gets `usage`) |
+| `missingPermissions` | the user or the bot lacks permissions (`missing` has names like `'BanMembers'`) |
+| `cooldown` | on cooldown (`retryAfter` in ms) |
+| `unknownCommand` | slash: Discord sent a command the bot no longer has |
+| `error` | a command threw and no `onError` answered |
+
+`DEFAULT_MESSAGES` holds the built-in ones.
 
 ## Registering slash commands
 
@@ -177,9 +302,15 @@ NESCORD_COMMANDS_SYNC=off                        # default
 - A failed sync is logged and the bot keeps running.
 - `await bot.syncCommands('global')` does the same from a deploy script.
 
+## HTTP interactions
+
+Discord can post interactions to a URL instead of sending them over the gateway (the portal's Interactions Endpoint URL). Turn it on with `interactions: {}` and the `DISCORD_PUBLIC_KEY` env variable (or `interactions.publicKey`). The `all` role serves `POST /interactions` on `interactions.port` (default 3000); workers serve it next to `/events`, so your load balancer can send Discord straight to them. Discord's signature is checked on every request.
+
+Interactions then reach the same `interactionCreate` handlers and commands. The first answer goes back in the HTTP response; if nothing answers within `deferAfter` (2.5 s; must stay under 3 s), nescord acknowledges it so Discord doesn't fail it, and `ctx.reply` edits the original response instead. Outside commands, answer with `bot.respond(interaction, body)`, which works over both. HTTP interactions report shard 0.
+
 ## Running
 
-Commands run on workers (or the monolith) after the cache update for that event. A slow command doesn't delay other events. A command that throws is logged and answered with "Something went wrong." unless you set `onError`. Slash commands Discord still knows but the bot doesn't are answered "This command is no longer available."
+Commands run on workers (or the monolith) after the cache update for that event. Order: `before` hooks, permissions, options, cooldown, `defer`, `run`, `after`. A slow command doesn't delay other events. A command that throws is logged and answered with "Something went wrong." unless you set `onError`. Slash commands Discord still knows but the bot doesn't are answered "This command is no longer available."
 
 ## Handling errors
 
@@ -200,4 +331,4 @@ A handler that returns anything else (including nothing) counts as handled. If a
 
 ## Not yet
 
-Autocomplete, user/message context-menu commands, cooldowns, localization, decorators (`@Command`, `@SubCommand({ permissions })`).
+A router for buttons, selects and modals, collectors and paginators (next), autocomplete, user/message context-menu commands, localization, decorators (`@Command`, `@SubCommand({ permissions })`).

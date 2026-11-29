@@ -23,9 +23,20 @@ module.exports = command({
       choices: { Normal: 'normal', Shout: 'shout' },
     }),
   },
+  // Several Discord calls: acknowledge first ("thinking…" for slash, typing for text).
+  defer: 'ephemeral',
   async run(ctx) {
     const { text, channel, style } = ctx.options;
     const channelId = channel?.id ?? ctx.channelId;
+
+    // permissions.bot is checked in this channel; check the target one too.
+    if (!(await ctx.botHasPermission('SendMessages', channelId))) {
+      return ctx.reply({
+        content: `I can't post in <#${channelId}>`,
+        ephemeral: true,
+      });
+    }
+
     const sent = await ctx.bot.messages.send(
       channelId,
       style === 'shout' ? text.toUpperCase() : text,
@@ -33,6 +44,7 @@ module.exports = command({
 
     await ctx.bot.messages.react(channelId, sent.id, '👍');
     await ctx.bot.messages.edit(channelId, sent.id, `${sent.content} ✅`);
-    await ctx.reply({ content: 'Posted', ephemeral: true });
+    // Text commands: a plain message instead of a reply to the user's message.
+    await ctx.send({ content: 'Posted', ephemeral: true });
   },
 });

@@ -152,7 +152,7 @@ module.exports = command({
 createBot({ token, commands: { path: path.join(__dirname, 'commands'), text: { prefix: '!' } } });
 ```
 
-Options are typed from the definition, subcommands live in `commands/<name>/index.js`, and permissions are checked for both kinds. Slash commands register on start when `NESCORD_COMMANDS_SYNC=global` (or `guild:<id>`); only the process running shard 0 does it, and only when something changed. See [docs/COMMANDS.md](./docs/COMMANDS.md).
+Options are typed from the definition, subcommands live in `commands/<name>/index.js`, and permissions are checked for both kinds. Commands also get `before`/`after` hooks, cooldowns (several windows, any mix of user/channel/server) shared through your cache store, per-message prefixes, replaceable built-in answers and yes/no checks like `ctx.canModerate(member)` and `ctx.outranks(member)`; interactions can arrive over HTTP as well as the gateway. Slash commands register on start when `NESCORD_COMMANDS_SYNC=global` (or `guild:<id>`); only the process running shard 0 does it, and only when something changed. See [docs/COMMANDS.md](./docs/COMMANDS.md).
 
 ## Choosing what to cache
 

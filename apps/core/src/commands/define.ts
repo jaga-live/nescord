@@ -6,7 +6,7 @@ import type {
   UserDto,
 } from '@nescord/ws';
 import type { PermissionFlagsBits } from 'discord-api-types/v10';
-import type { CommandContext } from './context';
+import type { BeforeContext, CommandContext } from './context';
 
 export type PermissionName = keyof typeof PermissionFlagsBits;
 
@@ -30,6 +30,32 @@ export interface CommandPermissions {
 }
 
 export type CommandContextType = 'guild' | 'dm' | 'privateChannel';
+
+/**
+ * Runs once the command is found, before permission checks, options and the
+ * cooldown, so it can silence a command entirely (ignored channels, disabled
+ * commands, blacklists). Return `false` to stop; answer the user yourself if
+ * they should know why.
+ */
+export type BeforeHook = (ctx: BeforeContext) => unknown;
+
+/** One part of what a cooldown window is counted for. */
+export type CooldownScope = 'user' | 'channel' | 'guild';
+
+export interface CooldownSettings {
+  /** Length of the window. */
+  seconds: number;
+  /** Uses allowed per window. Default 1. */
+  uses?: number;
+  /**
+   * Who shares one window. Combine parts in a list: `['guild', 'user']` (the
+   * default) is each user in each server, `'user'` a user across all
+   * servers, `'guild'` the whole server, `['channel', 'user']` each user in
+   * each channel, `'channel'` the whole channel, `'global'` everyone. In DMs
+   * the DM channel stands in for the server.
+   */
+  per?: CooldownScope | CooldownScope[] | 'global';
+}
 
 interface OptionValues {
   string: string;
@@ -201,6 +227,25 @@ interface Common {
   text?: boolean;
   /** Handles errors from this level and below; return `false` to fall through to the shared handler. */
   onError?: CommandErrorHandler;
+  /** Set `false` to turn this off: it is not registered as a slash command and is ignored as a text command. Default `true`. */
+  enabled?: boolean;
+  /** Runs for this level and below, after `commands.before` and the levels above. */
+  before?: BeforeHook;
+  /**
+   * Seconds between uses, `{ seconds, uses, per }`, or a list of them that
+   * must all allow the use (e.g. 3 per 10 s per user and 50 per minute per
+   * server). A lower level's cooldown replaces a higher one; levels below
+   * share the windows they inherit.
+   */
+  cooldown?: number | CooldownSettings | Array<number | CooldownSettings>;
+  /**
+   * Acknowledge before `run`: slash commands show "thinking…" (`'ephemeral'`
+   * makes the answer private), text commands show typing. Use it for commands
+   * that may take more than 3 seconds to answer.
+   */
+  defer?: boolean | 'ephemeral';
+  /** Your own data (feature flags, an id for your dashboard). Merged downwards; on `ctx.meta`. */
+  meta?: Record<string, unknown>;
 }
 
 export interface SubcommandConfig<O extends OptionMap = {}> extends Common {
@@ -216,6 +261,8 @@ interface CommandCommon extends Common {
   name: string;
   /** Extra names for text commands. */
   aliases?: string[];
+  /** For your help command; nescord only keeps it. */
+  category?: string;
   /** Where the command can be used. Default `['guild']`. */
   contexts?: CommandContextType[];
   nsfw?: boolean;

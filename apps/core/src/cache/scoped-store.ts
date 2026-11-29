@@ -42,6 +42,10 @@ export function scopeStore(store: CacheStore, namespace: string): CacheStore {
 
     clear: (subPrefix) => store.clear(prefix + (subPrefix ?? '')),
 
+    ...(store.increment && {
+      increment: (key, ttl, by) => store.increment!(scoped(key), ttl, by),
+    }),
+
     close: async () => undefined,
   };
 }

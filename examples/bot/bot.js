@@ -7,6 +7,12 @@ const {
 } = require('@nescord/core');
 const { createClient } = require('redis');
 const { prefixesFor } = require('./prefixes');
+// Channels where commands stay silent, e.g. IGNORED_CHANNELS=123,456
+const ignoredChannels = new Set(
+  (process.env.IGNORED_CHANNELS ?? '').split(',').filter(Boolean),
+);
+// Text "commands" that are just canned answers: !rules
+const customReplies = new Map([['rules', 'Be kind. No spam.']]);
 // Running several workers? Set REDIS_URL so they all share one cache.
 // index.js connects this client before the bot starts.
 const redisClient = process.env.REDIS_URL
@@ -46,7 +52,37 @@ const bot = createBot({
     // Every file in commands/, and every folder's index.js, is one command.
     path: path.join(__dirname, 'commands'),
     // Text commands: "!ping". The prefix can differ per server (see prefixes.js).
-    text: { prefix: prefixesFor },
+    text: {
+      prefix: prefixesFor,
+      // A prefix matched but no command has that name.
+      onUnknown: async (message, { name }) => {
+        const answer = customReplies.get(name);
+
+        if (answer) {
+          await bot.messages.reply(message, answer);
+        }
+      },
+    },
+    // Runs before every command; return false to stop it silently.
+    before: (ctx) => !ignoredChannels.has(ctx.channelId),
+    // Runs after every command that ran: timing and errors, e.g. for metrics.
+    after: (ctx, { ms, error }) => {
+      if (error || ms > 2000) {
+        console.log(`${ctx.name} took ${ms} ms`, error ? 'and failed' : '');
+      }
+    },
+    // nescord's own answers, replaced. Return null to stay silent instead.
+    messages: {
+      unknownSubcommand: (ctx, { given, usages }) =>
+        `${given ? `\`${given}\` is not part of ${ctx.name}. ` : ''}Try:\n` +
+        usages.map((u) => `\`${ctx.prefix}${u}\``).join('\n'),
+      cooldown: (ctx, { retryAfter }) => ({
+        content: `Wait ${Math.ceil(retryAfter / 1000)}s before using ${ctx.name} again.`,
+        ephemeral: true,
+      }),
+    },
+    // Cooldowns are counted in cache.store below (Redis when REDIS_URL is set),
+    // so every worker shares one count.
     // Register slash commands on start: 'off', 'global' or 'guild:<id>'.
     // NESCORD_COMMANDS_SYNC in .env overrides it.
     sync: 'off',
@@ -62,6 +98,11 @@ const bot = createBot({
       await ctx.reply({ content: text.slice(0, 500), ephemeral: true });
     },
   },
+
+  // Optional: receive interactions over HTTP instead of the gateway. Set
+  // DISCORD_PUBLIC_KEY and point the portal's Interactions Endpoint URL at
+  // this bot's /interactions (port 3000, or the worker's port in split mode).
+  interactions: process.env.DISCORD_PUBLIC_KEY ? {} : undefined,
 
   // Guilds, channels, roles and members are cached by default. Turn others on
   // with true or { ttl, max }; false turns one off. max only applies in memory.

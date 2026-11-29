@@ -1,7 +1,7 @@
 import { parseDuration, type Duration } from './duration';
 import { toJson } from './memory-store';
 import type { StoreFactory } from './resource-cache';
-import type { CacheSetOptions, CacheStore } from './store';
+import type { CacheSetOptions, CacheStore, CounterState } from './store';
 
 /**
  * A connected client from `redis` (node-redis) or `ioredis`. nescord only
@@ -28,6 +28,13 @@ export interface RedisCacheOptions {
 
 type Send = (args: string[]) => Promise<unknown>;
 
+// INCR keeps the value a JSON number, so get() still reads it.
+const INCREMENT_SCRIPT = `local by = tonumber(ARGV[2])
+local existed = redis.call('EXISTS', KEYS[1])
+if existed == 0 and by < 0 then return {0, 0} end
+local n = redis.call('INCRBY', KEYS[1], by)
+if existed == 0 and tonumber(ARGV[1]) > 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return {n, redis.call('PTTL', KEYS[1])}`;
 const SCAN_COUNT = '1000';
 const UNLINK_BATCH = 500;
 
@@ -129,6 +136,19 @@ export class RedisStore implements CacheStore {
 
       cursor = String(next);
     } while (cursor !== '0');
+  }
+
+  async increment(key: string, ttl: Duration, by = 1): Promise<CounterState> {
+    const [count, left] = (await this.send([
+      'EVAL',
+      INCREMENT_SCRIPT,
+      '1',
+      this.namespace + key,
+      String(Math.ceil(parseDuration(ttl))),
+      String(Math.trunc(by)),
+    ])) as [number, number];
+
+    return { count: Number(count), ttl: Math.max(0, Number(left)) };
   }
 
   /** The client belongs to you, so this does not disconnect it. */

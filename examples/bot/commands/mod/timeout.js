@@ -22,6 +22,7 @@ module.exports = subcommand({
   async run(ctx) {
     const { member, minutes } = ctx.options;
 
+    // The same checks outside a command: Checks.canModerate(bot, guildId, actorId, targetId).
     if (!(await Checks.botOutranks(ctx.bot, ctx.guildId, member.id))) {
       return ctx.reply({
         content: 'My highest role must be above theirs.',

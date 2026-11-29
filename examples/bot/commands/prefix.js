@@ -13,8 +13,9 @@ module.exports = command({
   subcommands: {
     show: subcommand({
       description: 'Show the prefixes',
+      // ctx.prefix is the one the user typed ('/' for slash commands).
       run: (ctx) =>
-        ctx.reply(`Prefixes: ${prefixesFor(ctx.guildId).join(' ')}`),
+        `Prefixes: ${prefixesFor(ctx).join(' ')} (you used ${ctx.prefix})`,
     }),
     set: subcommand({
       description: 'Set the prefixes, separated by spaces',

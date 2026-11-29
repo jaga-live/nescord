@@ -13,10 +13,8 @@ module.exports = command({
     const sides = ctx.options.sides ?? 6;
     const roll = 1 + Math.floor(Math.random() * sides);
 
+    // Returning a message answers the command, like ctx.reply would.
     // ephemeral works for slash commands; text commands reply normally.
-    return ctx.reply({
-      content: `🎲 ${roll} / ${sides}`,
-      ephemeral: ctx.options.secret,
-    });
+    return { content: `🎲 ${roll} / ${sides}`, ephemeral: ctx.options.secret };
   },
 });

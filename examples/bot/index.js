@@ -42,6 +42,23 @@ async function sayHelloOnce(message) {
 
 bot.on('messageCreate', sayHelloOnce);
 
+// The modal from /feedback. Commands answer through ctx.reply; other
+// interactions answer with bot.respond (it works over the gateway and HTTP).
+bot.on('interactionCreate', async (interaction) => {
+  if (interaction.type !== 5 || interaction.data.customId !== 'feedback') {
+    return;
+  }
+
+  console.log(
+    `Feedback from ${interaction.user.username}:`,
+    interaction.data.fields?.text,
+  );
+  await bot.respond(interaction, {
+    type: 4,
+    data: { content: 'Thanks for the feedback!', flags: 64 },
+  });
+});
+
 async function main() {
   await redisClient?.connect();
   await bot.start();

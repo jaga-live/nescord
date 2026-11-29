@@ -376,4 +376,37 @@ export function runCacheStoreConformance(
     await store.close();
     await store.close();
   });
+
+  check(
+    'increment (when supported) counts atomically and expires',
+    async (store) => {
+      if (!store.increment) {
+        return;
+      }
+
+      const counts = await Promise.all(
+        Array.from({ length: 20 }, () => store.increment!('n', shortTtl * 2)),
+      );
+
+      assert.deepEqual(
+        counts.map((c) => c.count).sort((a, b) => a - b),
+        Array.from({ length: 20 }, (_, i) => i + 1),
+      );
+      assert.ok(counts.every((c) => c.ttl > 0 && c.ttl <= shortTtl * 2));
+      assert.equal(await store.get('n'), 20);
+      assert.equal((await store.increment('n', shortTtl * 2, -1)).count, 19);
+      assert.equal(await store.get('n'), 19);
+      assert.deepEqual(await store.increment('never', shortTtl, -1), {
+        count: 0,
+        ttl: 0,
+      });
+      assert.equal(await store.get('never'), undefined);
+      await sleep(shortTtl * 4);
+      assert.deepEqual(await store.increment('n', shortTtl, -1), {
+        count: 0,
+        ttl: 0,
+      });
+      assert.equal((await store.increment('n', shortTtl * 2)).count, 1);
+    },
+  );
 }

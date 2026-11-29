@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,6 +13,12 @@ import { Checks } from '../checks';
 import { memory, type StoreFactory } from '../cache/resource-cache';
 import { scopeStore } from '../cache/scoped-store';
 import type { CacheStore } from '../cache/store';
+import { MemoryStore } from '../cache/memory-store';
+import {
+  InteractionEndpoint as InteractionEndpointClass,
+  type InteractionEndpoint,
+} from '../interactions';
+import { Cooldowns } from './cooldowns';
 import { PermissionFlagsBits } from 'discord-api-types/v10';
 import { command, group, option, subcommand } from './define';
 import { loadCommands } from './loader';
@@ -28,6 +35,10 @@ const BOT_ID = '100000000000000005';
 const MOD_ROLE = '100000000000000006';
 const ADMIN_ROLE = '100000000000000007';
 const GUILD_OWNER = '1';
+// Same position as MOD_ROLE but older (lower id), so it ranks above it.
+const TIE_ROLE = '100000000000000000';
+const TIE_MEMBER = '100000000000000008';
+const BOOSTER_ROLE = '100000000000000009';
 
 interface Call {
   method: string;
@@ -76,7 +87,22 @@ function routes(method: string, path: string, body: any): [number, unknown] {
         { id: GUILD, name: '@everyone', permissions: '0', position: 0 },
         { id: MOD_ROLE, name: 'mod', permissions: String(1 << 4), position: 5 },
         { id: ADMIN_ROLE, name: 'admin', permissions: '0', position: 9 },
+        { id: TIE_ROLE, name: 'tie', permissions: '0', position: 5 },
+        {
+          id: BOOSTER_ROLE,
+          name: 'booster',
+          permissions: '0',
+          position: 1,
+          managed: true,
+        },
       ],
+    ];
+  }
+
+  if (path === `/guilds/${GUILD}/members/search`) {
+    return [
+      200,
+      [{ user: { id: OTHER, username: 'other' }, roles: [ADMIN_ROLE] }],
     ];
   }
 
@@ -86,7 +112,13 @@ function routes(method: string, path: string, body: any): [number, unknown] {
       {
         user: { id: m[1], username: 'm' },
         roles:
-          m[1] === BOT_ID ? [MOD_ROLE] : m[1] === OTHER ? [ADMIN_ROLE] : [],
+          m[1] === BOT_ID
+            ? [MOD_ROLE]
+            : m[1] === OTHER
+              ? [ADMIN_ROLE]
+              : m[1] === TIE_MEMBER
+                ? [TIE_ROLE]
+                : [],
       },
     ];
   }
@@ -100,6 +132,22 @@ function routes(method: string, path: string, body: any): [number, unknown] {
   }
 
   if (method === 'POST' && path.startsWith('/interactions/')) {
+    return [204, undefined];
+  }
+
+  if (path.startsWith('/webhooks/app/')) {
+    return method === 'DELETE'
+      ? [204, undefined]
+      : [200, { id: 'w1', channel_id: CHANNEL, content: body?.content }];
+  }
+
+  if ((m = path.match(/^\/channels\/\d+\/messages\/(\w+)$/))) {
+    return method === 'DELETE'
+      ? [204, undefined]
+      : [200, { id: m[1], channel_id: CHANNEL, content: body?.content }];
+  }
+
+  if (method === 'POST' && path === `/channels/${CHANNEL}/typing`) {
     return [204, undefined];
   }
 
@@ -628,11 +676,11 @@ test('Checks compare role positions and permissions through the cache', async ()
   assert.equal(await Checks.outranks(bot, GUILD, BOT_ID, BOT_ID), false);
 
   assert.equal(
-    await Checks.hasPermissions(bot, GUILD, BOT_ID, ['ManageChannels']),
+    await Checks.hasPermission(bot, GUILD, BOT_ID, ['ManageChannels']),
     true,
   );
   assert.equal(
-    await Checks.hasPermissions(
+    await Checks.hasPermission(
       bot,
       GUILD,
       BOT_ID,
@@ -642,7 +690,7 @@ test('Checks compare role positions and permissions through the cache', async ()
     true,
   );
   assert.equal(
-    await Checks.hasPermissions(bot, GUILD, BOT_ID, ['BanMembers']),
+    await Checks.hasPermission(bot, GUILD, BOT_ID, ['BanMembers']),
     false,
   );
 
@@ -790,4 +838,788 @@ test('command contexts know their shard', async () => {
   await dispatcher.idle();
   assert.deepEqual(shard, [2, 4]);
   await bot.stop();
+});
+
+const posts = () =>
+  calls.filter((c) => c.method === 'POST' && c.path.endsWith('/messages'));
+
+test('Checks: yes/no checks, combined ones, and ties go to the older role', async () => {
+  const bot = await startBot();
+  const mod = (actor: string, target: string) =>
+    Checks.canModerate(bot, GUILD, actor, target);
+  const role = (actor: string, roleId: string) =>
+    Checks.canManageRole(bot, GUILD, actor, roleId);
+
+  // OTHER: admin (9). BOT_ID: mod (5). USER: no roles. GUILD_OWNER owns it.
+  assert.equal(await mod(OTHER, USER), true);
+  assert.equal(await mod(USER, USER), false, 'not yourself');
+  assert.equal(await mod(OTHER, GUILD_OWNER), false, 'not the owner');
+  assert.equal(await mod(OTHER, BOT_ID), false, 'not the bot');
+  assert.equal(await mod(USER, OTHER), false, 'user below target');
+  assert.equal(await mod(GUILD_OWNER, OTHER), false, 'bot below target');
+  assert.equal(await mod(GUILD_OWNER, USER), true);
+
+  assert.equal(await Checks.outranks(bot, GUILD, GUILD_OWNER, OTHER), true);
+  assert.equal(await Checks.botOutranks(bot, GUILD, OTHER), false);
+  assert.equal(await Checks.outranks(bot, GUILD, TIE_MEMBER, BOT_ID), true);
+  assert.equal(await Checks.outranks(bot, GUILD, BOT_ID, TIE_MEMBER), false);
+
+  assert.equal(await Checks.outranksRole(bot, GUILD, OTHER, MOD_ROLE), true);
+  assert.equal(await Checks.outranksRole(bot, GUILD, USER, MOD_ROLE), false);
+  assert.equal(
+    await Checks.outranksRole(bot, GUILD, GUILD_OWNER, ADMIN_ROLE),
+    true,
+  );
+  assert.equal(
+    await Checks.botOutranksRole(bot, GUILD, MOD_ROLE),
+    false,
+    'its own top role',
+  );
+  assert.equal(await Checks.botOutranksRole(bot, GUILD, BOOSTER_ROLE), true);
+  assert.equal(
+    await Checks.outranksRole(bot, GUILD, OTHER, '999999999999999999'),
+    false,
+  );
+
+  assert.equal(await role(OTHER, GUILD), false, '@everyone');
+  assert.equal(await role(OTHER, '999999999999999999'), false, 'unknown');
+  assert.equal(await role(OTHER, BOOSTER_ROLE), false, 'managed');
+  assert.equal(await role(USER, ADMIN_ROLE), false, 'user below');
+  assert.equal(await role(OTHER, MOD_ROLE), false, 'bot below');
+  assert.equal(
+    await role(OTHER, TIE_ROLE),
+    false,
+    'tie: older role is above the bot',
+  );
+  assert.equal(
+    await Checks.hasPermission(bot, GUILD, BOT_ID, 'ManageChannels'),
+    true,
+  );
+  await bot.stop();
+});
+
+test('ctx checks answer yes or no, for slash from the interaction and for text computed', async () => {
+  const seen: unknown[] = [];
+  const perms = command({
+    name: 'perms',
+    description: 'Permission helpers',
+    contexts: ['guild', 'dm'],
+    async run(ctx) {
+      seen.push([
+        ctx.source,
+        await ctx.hasPermission('BanMembers'),
+        await ctx.botHasPermission(['ManageChannels']),
+        await ctx.canModerate(OTHER),
+        await ctx.canManageRole({ id: GUILD }),
+        await ctx.isGuildOwner(),
+        await ctx.isGuildOwner(GUILD_OWNER),
+        await ctx.outranks({ id: OTHER }),
+        await ctx.botOutranks(USER),
+        await ctx.outranksRole(GUILD),
+        await ctx.botOutranksRole(BOOSTER_ROLE),
+      ]);
+    },
+  });
+  const bot = await startBot({
+    commands: { list: [perms], text: { prefix: '!' } },
+  });
+
+  push(
+    bot,
+    'INTERACTION_CREATE',
+    interaction({ name: 'perms' }, String(1n << 2n), String(1 << 4)),
+  );
+  await settle(bot);
+  push(bot, 'MESSAGE_CREATE', message('!perms'));
+  await settle(bot);
+  push(bot, 'MESSAGE_CREATE', message('!perms', { guild_id: undefined }));
+  await settle(bot);
+  assert.deepEqual(seen, [
+    ['slash', true, true, false, false, false, true, false, true, false, true],
+    ['text', false, true, false, false, false, true, false, true, false, true],
+    // DMs: no server, so every server check is false.
+    [
+      'text',
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ],
+  ]);
+  await bot.stop();
+});
+
+test('text: prefix function gets the message, empty prefix, longest wins, ctx.prefix and onUnknown', async () => {
+  const prefixes: string[] = [];
+  const unknown: unknown[] = [];
+  const echo = command({
+    name: 'echo',
+    description: 'Echo',
+    options: { text: option.string('Text') },
+    run: (ctx) => `${ctx.prefix}|${ctx.options.text ?? ''}`,
+  });
+  const bot = await startBot({
+    commands: {
+      list: [echo],
+      text: {
+        prefix: (msg) => {
+          prefixes.push(msg.channelId);
+
+          // Members with no roles may skip the prefix.
+          return msg.member?.roles.length ? ['?'] : ['?', '??', ''];
+        },
+        onUnknown: (msg, info) => unknown.push(info),
+      },
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('??echo hi'));
+  await settle(bot);
+  push(bot, 'MESSAGE_CREATE', message('echo there'));
+  await settle(bot);
+  push(bot, 'MESSAGE_CREATE', message('?tag rules now'));
+  await settle(bot);
+  push(
+    bot,
+    'MESSAGE_CREATE',
+    message('echo nope', { member: { roles: [MOD_ROLE] } }),
+  );
+  await settle(bot);
+
+  assert.deepEqual(sent(), ['??|hi', '|there']);
+  assert.equal(prefixes[0], CHANNEL);
+  assert.deepEqual(unknown, [{ prefix: '?', name: 'tag', args: 'rules now' }]);
+  await bot.stop();
+});
+
+test('before hooks run outermost first, before permissions, and false stops', async () => {
+  const order: string[] = [];
+  const guarded = command({
+    name: 'guarded',
+    description: 'Guarded',
+    permissions: { user: ['BanMembers'] },
+    before: () => {
+      order.push('command');
+    },
+    subcommands: {
+      go: subcommand({
+        description: 'Go',
+        before: () => {
+          order.push('sub');
+
+          return false;
+        },
+        run: () => 'ran',
+      }),
+    },
+  });
+  const bot = await startBot({
+    commands: {
+      list: [guarded],
+      text: { prefix: '!' },
+      before: (ctx) => {
+        order.push('global');
+
+        return ctx.channelId !== 'ignored';
+      },
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!guarded go'));
+  await settle(bot);
+  assert.deepEqual(order, ['global', 'command', 'sub']);
+  // Stopped before the permission check, so no "You need Ban Members".
+  assert.deepEqual(sent(), []);
+
+  order.length = 0;
+  push(bot, 'MESSAGE_CREATE', message('!guarded', { channel_id: 'ignored' }));
+  await settle(bot);
+  assert.deepEqual(order, ['global']);
+  assert.deepEqual(sent(), []);
+  await bot.stop();
+});
+
+test('enabled: false removes commands and subcommands from slash and text', async () => {
+  const unknown: string[] = [];
+  const off = command({
+    name: 'off',
+    description: 'Off',
+    enabled: false,
+    run: () => 'should not run',
+  });
+  const partly = command({
+    name: 'partly',
+    description: 'Partly on',
+    subcommands: {
+      on: subcommand({ description: 'On', run: () => 'on' }),
+      gone: subcommand({ description: 'Gone', enabled: false, run: () => 'x' }),
+    },
+  });
+  const registry = new CommandRegistry([off, partly]);
+
+  assert.deepEqual(
+    registry
+      .slashCommands()
+      .map((c: any) => [c.name, c.options.map((o: any) => o.name)]),
+    [['partly', ['on']]],
+  );
+
+  const bot = await startBot({
+    commands: {
+      list: [off, partly],
+      text: { prefix: '!', onUnknown: (_m, info) => unknown.push(info.name) },
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!off'));
+  push(bot, 'MESSAGE_CREATE', message('!partly gone'));
+  await settle(bot);
+  assert.deepEqual(unknown, ['off']);
+  assert.deepEqual(sent(), ['Usage:\n`partly on`']);
+
+  calls = [];
+  push(bot, 'INTERACTION_CREATE', interaction({ name: 'off' }));
+  await settle(bot);
+  assert.match(responses()[0].data.content, /no longer available/);
+  await bot.stop();
+});
+
+test('messages: every built-in answer can be replaced or silenced', async () => {
+  const seen: unknown[] = [];
+  const bot = await startBot({
+    commands: {
+      list: [ban, ticket],
+      text: { prefix: '!' },
+      messages: {
+        unknownSubcommand: (ctx, info) =>
+          `No ${ctx.name} ${info.given ?? ''}. Try: ${info.usages.join(' | ')}`,
+        missingPermissions: (_ctx, info) => {
+          seen.push(info);
+
+          return null;
+        },
+        invalidOption: (_ctx, { error }) => `bad: ${error}`,
+        slashOnly: () => 'slash please',
+      },
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!ticket purge'));
+  await settle(bot);
+  assert.match(sent()[0], /^No ticket purge\. Try: ticket create <topic>/);
+
+  calls = [];
+  push(bot, 'MESSAGE_CREATE', message(`!ban <@${OTHER}>`));
+  push(bot, 'MESSAGE_CREATE', message('!ticket create'));
+  push(bot, 'MESSAGE_CREATE', message('!ticket add x'));
+  await settle(bot);
+  assert.deepEqual(seen, [{ who: 'user', missing: ['BanMembers'] }]);
+  assert.deepEqual(sent().sort(), ['bad: Missing `topic`.', 'slash please']);
+  await bot.stop();
+});
+
+test('cooldowns: uses per window, shared by subcommands, custom message', async () => {
+  const slow = command({
+    name: 'slow',
+    description: 'Slow',
+    cooldown: { seconds: 60, uses: 2 },
+    subcommands: {
+      a: subcommand({ description: 'A', run: () => 'a' }),
+      b: subcommand({ description: 'B', run: () => 'b' }),
+      own: subcommand({
+        description: 'Own window',
+        cooldown: { seconds: 60, per: 'guild' },
+        run: () => 'own',
+      }),
+    },
+  });
+  const bot = await startBot({
+    commands: {
+      list: [slow],
+      text: { prefix: '!' },
+      messages: { cooldown: (_c, { retryAfter }) => `wait ${retryAfter > 0}` },
+    },
+  });
+
+  for (const content of [
+    '!slow a',
+    '!slow b',
+    '!slow a',
+    '!slow own',
+    '!slow own',
+  ]) {
+    push(bot, 'MESSAGE_CREATE', message(content));
+    await settle(bot);
+  }
+
+  assert.deepEqual(sent(), ['a', 'b', 'wait true', 'own', 'wait true']);
+  await bot.stop();
+});
+
+test('cooldowns: several windows must all allow a use, and a refused use counts nowhere', async () => {
+  const busy = command({
+    name: 'busy',
+    description: 'Busy',
+    // One use per user, two per server.
+    cooldown: [
+      { seconds: 60, per: 'user' },
+      { seconds: 60, uses: 2, per: 'guild' },
+    ],
+    run: (ctx) => `ok ${ctx.user.id.slice(-1)}`,
+  });
+  const bot = await startBot({
+    commands: {
+      list: [busy],
+      text: { prefix: '!' },
+      messages: { cooldown: (ctx) => `wait ${ctx.user.id.slice(-1)}` },
+    },
+  });
+  const by = (id: string) =>
+    message('!busy', { author: { id, username: 'x' } });
+
+  for (const id of [USER, USER, OTHER, TIE_MEMBER]) {
+    push(bot, 'MESSAGE_CREATE', by(id));
+    await settle(bot);
+  }
+
+  // USER's second try was refused by the user window and gave the server
+  // window its use back, so OTHER still fits; the server is full after that.
+  assert.deepEqual(sent(), ['ok 3', 'wait 3', 'ok 4', 'wait 8']);
+  await bot.stop();
+});
+
+test('cooldowns: scopes combine into one key; DMs stand in for the server', async () => {
+  const registry = new CommandRegistry([
+    command({
+      name: 'c',
+      description: 'C',
+      cooldown: [
+        3,
+        { seconds: 1, per: ['user', 'channel'] },
+        { seconds: 1, per: 'global' },
+      ],
+      run: () => undefined,
+    }),
+  ]);
+  const [leaf] = registry.allLeaves();
+
+  assert.deepEqual(
+    leaf.cooldowns.map((w) => [w.key, w.seconds, w.uses, w.per]),
+    [
+      ['c#0', 3, 1, ['guild', 'user']],
+      ['c#1', 1, 1, ['channel', 'user']],
+      ['c#2', 1, 1, []],
+    ],
+  );
+
+  const keys: string[] = [];
+  const spy = new MemoryStore();
+  const increment = spy.increment.bind(spy);
+
+  spy.increment = (key, ttl, by) => {
+    keys.push(key);
+
+    return increment(key, ttl, by);
+  };
+
+  await new Cooldowns(spy).use(leaf.cooldowns, {
+    guildId: '',
+    channelId: 'dmchan',
+    userId: USER,
+  });
+  assert.deepEqual(keys, [
+    `c#0:gdmdmchan:u${USER}`,
+    `c#1:cdmchan:u${USER}`,
+    'c#2:*',
+  ]);
+  await spy.close();
+
+  assert.throws(
+    () =>
+      new CommandRegistry([
+        command({ name: 'x', description: 'X', cooldown: [], run: () => 1 }),
+      ]),
+    /at least one window/,
+  );
+  assert.throws(
+    () =>
+      new CommandRegistry([
+        command({
+          name: 'x',
+          description: 'X',
+          cooldown: { seconds: 1, per: ['user', 'everyone' as never] },
+          run: () => 1,
+        }),
+      ]),
+    /cooldown per/,
+  );
+});
+
+test('cooldowns fall back to get + set on stores without increment, writing nothing when refused', async () => {
+  const inner = new MemoryStore();
+  const plain: CacheStore = {
+    name: 'plain',
+    get: (k) => inner.get(k),
+    set: (k, v, o) => inner.set(k, v, o),
+    delete: (k) => inner.delete(k),
+    getMany: (k) => inner.getMany(k),
+    setMany: (e, o) => inner.setMany(e, o),
+    deleteMany: (k) => inner.deleteMany(k),
+    clear: (p) => inner.clear(p),
+    close: () => inner.close(),
+  };
+  const cooldowns = new Cooldowns(plain);
+  const windows = [
+    { key: 'x#0', seconds: 60, uses: 1, per: ['user'] as const },
+    { key: 'x#1', seconds: 60, uses: 2, per: [] as const },
+  ];
+  const who = { guildId: GUILD, channelId: CHANNEL, userId: USER };
+
+  assert.equal(await cooldowns.use(windows, who), 0);
+  assert.ok((await cooldowns.use(windows, who)) > 0);
+  assert.deepEqual(await inner.get('x#1:*'), {
+    count: 1,
+    until: (await inner.get<{ until: number }>('x#1:*'))!.until,
+  });
+  assert.equal(await cooldowns.use(windows, { ...who, userId: OTHER }), 0);
+  assert.ok((await cooldowns.use(windows, { ...who, userId: TIE_MEMBER })) > 0);
+  await inner.close();
+});
+
+test('a worker refuses a process-local store for cooldowns', async () => {
+  const slow = command({
+    name: 'slow',
+    description: 'Slow',
+    cooldown: 5,
+    run: () => 'x',
+  });
+
+  await assert.rejects(
+    () =>
+      startBot({
+        commands: { list: [slow], store: new MemoryStore() },
+      }),
+    /cooldown need a shared store/,
+  );
+});
+
+test('replies: returned bodies, send without reference, edit, delete, defer, after', async () => {
+  const after: unknown[] = [];
+  const replies = command({
+    name: 'replies',
+    description: 'Reply helpers',
+    subcommands: {
+      give: subcommand({
+        description: 'Return',
+        run: () => ({ content: 'returned' }),
+      }),
+      edit: subcommand({
+        description: 'Edit',
+        defer: true,
+        async run(ctx) {
+          await ctx.send('plain');
+          await ctx.editReply('edited');
+          await ctx.deleteReply();
+        },
+      }),
+      slow: subcommand({
+        description: 'Deferred',
+        defer: 'ephemeral',
+        run: () => 'later',
+      }),
+      fail: subcommand({
+        description: 'Fails',
+        run() {
+          throw new Error('nope');
+        },
+      }),
+    },
+  });
+  const bot = await startBot({
+    commands: {
+      list: [replies],
+      text: { prefix: '!' },
+      onError: () => undefined,
+      after: (ctx, result) =>
+        after.push([
+          ctx.name,
+          (result.error as Error)?.message,
+          result.ms >= 0,
+        ]),
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!replies give'));
+  await settle(bot);
+  assert.equal(posts()[0].body.content, 'returned');
+  assert.ok(posts()[0].body.message_reference);
+
+  calls = [];
+  push(bot, 'MESSAGE_CREATE', message('!replies edit'));
+  await settle(bot);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      `POST /channels/${CHANNEL}/typing`,
+      `POST /channels/${CHANNEL}/messages`,
+      `PATCH /channels/${CHANNEL}/messages/m1`,
+      `DELETE /channels/${CHANNEL}/messages/m1`,
+    ],
+  );
+  assert.equal(posts()[0].body.message_reference, undefined);
+
+  calls = [];
+  push(
+    bot,
+    'INTERACTION_CREATE',
+    interaction({ name: 'replies', options: [{ name: 'slow', type: 1 }] }),
+  );
+  await settle(bot);
+  assert.deepEqual(responses()[0], { type: 5, data: { flags: 64 } });
+  assert.equal(
+    calls.find((c) => c.method === 'PATCH')?.path,
+    '/webhooks/app/tok/messages/@original',
+  );
+
+  push(bot, 'MESSAGE_CREATE', message('!replies fail'));
+  await settle(bot);
+  assert.deepEqual(after, [
+    ['replies give', undefined, true],
+    ['replies edit', undefined, true],
+    ['replies slow', undefined, true],
+    ['replies fail', 'nope', true],
+  ]);
+  await bot.stop();
+});
+
+test('text: members can be given by name', async () => {
+  const who = command({
+    name: 'who',
+    description: 'Who',
+    options: { member: option.member('Member', { required: true }) },
+    run: (ctx) => `found ${ctx.options.member.user.id}`,
+  });
+  const bot = await startBot({
+    commands: { list: [who], text: { prefix: '!' } },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!who Other'));
+  push(bot, 'MESSAGE_CREATE', message('!who nobody'));
+  await settle(bot);
+  assert.deepEqual(sent().sort(), [
+    '`member`: no member "nobody"\nUsage: `who <member>`',
+    `found ${OTHER}`,
+  ]);
+  await bot.stop();
+});
+
+function signer() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url');
+
+  return {
+    publicKey: raw.toString('hex'),
+    headers(body: string, key = privateKey) {
+      const timestamp = String(Date.now());
+
+      return {
+        'x-signature-timestamp': timestamp,
+        'x-signature-ed25519': sign(
+          null,
+          Buffer.from(timestamp + body),
+          key,
+        ).toString('hex'),
+      };
+    },
+  };
+}
+
+test('HTTP interactions: signature, ping, answer in the response, auto-defer', async () => {
+  const keys = signer();
+  const slow = command({
+    name: 'slow',
+    description: 'Slow',
+    async run(ctx) {
+      await new Promise((r) => setTimeout(r, 80));
+      await ctx.reply('done');
+    },
+  });
+  const bot = await startBot({
+    commands: { list: [ban, slow], text: { prefix: '!' } },
+    interactions: { publicKey: keys.publicKey, deferAfter: 30 },
+  });
+  const endpoint = (bot as any).interactionEndpoint as InteractionEndpoint;
+  const post = (payload: object, headers?: object) => {
+    const body = JSON.stringify(payload);
+
+    return endpoint.handle((headers ?? keys.headers(body)) as never, body);
+  };
+
+  assert.deepEqual(await post({ id: 'p', type: 1 }), [200, { type: 1 }]);
+  assert.deepEqual(
+    await post({ id: 'p', type: 1 }, keys.headers('other body')),
+    [401],
+  );
+  assert.deepEqual(
+    await post({ id: 'p', type: 1 }, signer().headers('{"id":"p","type":1}')),
+    [401],
+  );
+
+  const [status, answer] = (await post(
+    interaction(
+      {
+        name: 'ban',
+        options: [{ name: 'user', type: 6, value: OTHER }],
+        resolved: { users: { [OTHER]: { id: OTHER, username: 'o' } } },
+      },
+      String(1n << 2n),
+    ),
+  )) as [number, any];
+
+  assert.equal(status, 200);
+  assert.equal(answer.type, 4);
+  assert.equal(answer.data.content, `ban ${OTHER} 0 -`);
+  assert.deepEqual(responses(), [], 'no callback request was made');
+
+  const [, late] = (await post({
+    ...interaction({ name: 'slow' }),
+    id: 'i2',
+  })) as [number, any];
+
+  assert.deepEqual(late, { type: 5 });
+  await settle(bot);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(calls.find((c) => c.method === 'PATCH')?.body.content, 'done');
+  await bot.stop();
+});
+
+test('metadata: leaves and ctx carry path, description, category and frozen meta', async () => {
+  let seen: any;
+  const info = command({
+    name: 'info',
+    description: 'Info',
+    category: 'Tools',
+    aliases: ['i'],
+    meta: { premium: false, area: 'tools' },
+    subcommands: {
+      deep: group({
+        description: 'Deep',
+        meta: { area: 'deep' },
+        subcommands: {
+          look: subcommand({
+            description: 'Look closely',
+            meta: { premium: true },
+            run(ctx) {
+              seen = {
+                name: ctx.name,
+                path: ctx.path,
+                category: ctx.category,
+                meta: ctx.meta,
+                aliases: ctx.command.aliases,
+                frozen: Object.isFrozen(ctx.meta),
+              };
+            },
+          }),
+        },
+      }),
+    },
+  });
+  const registry = new CommandRegistry([info]);
+  const leaf = registry.leaf(['info', 'deep', 'look'])!;
+
+  assert.equal(leaf.description, 'Look closely');
+  assert.equal(leaf.category, 'Tools');
+  assert.deepEqual(leaf.meta, { premium: true, area: 'deep' });
+  assert.ok(Object.isFrozen(leaf) && Object.isFrozen(leaf.meta));
+  assert.throws(() => {
+    (leaf.meta as any).premium = false;
+  }, TypeError);
+
+  const bot = await startBot({
+    commands: { list: [info], text: { prefix: '!' } },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!i deep look'));
+  await settle(bot);
+  assert.deepEqual(seen, {
+    name: 'info deep look',
+    path: ['info', 'deep', 'look'],
+    category: 'Tools',
+    meta: { premium: true, area: 'deep' },
+    aliases: ['i'],
+    frozen: true,
+  });
+  await bot.stop();
+});
+
+test('edge cases: a hook that replied stops, mention prefix, sent messages, slash-only groups, deferAfter', async () => {
+  const ran: string[] = [];
+  const guarded = command({
+    name: 'guarded',
+    description: 'Guarded',
+    before: (ctx) => ctx.user.id === OTHER || ctx.reply('owner only'),
+    run: () => {
+      ran.push('guarded');
+    },
+  });
+  const where = command({
+    name: 'where',
+    description: 'Prefix',
+    run: (ctx) => `prefix=[${ctx.prefix}]`,
+  });
+  const post = command({
+    name: 'post',
+    description: 'Returns a sent message',
+    run: (ctx) => ctx.bot.messages.send(ctx.channelId, 'posted'),
+  });
+  const slashy = command({
+    name: 'slashy',
+    description: 'Only slash below',
+    subcommands: {
+      one: subcommand({ description: 'One', text: false, run: () => 'x' }),
+    },
+  });
+  const bot = await startBot({
+    commands: {
+      list: [guarded, where, post, slashy],
+      text: { prefix: '!' },
+    },
+  });
+
+  push(bot, 'MESSAGE_CREATE', message('!guarded'));
+  await settle(bot);
+  assert.deepEqual(sent(), ['owner only']);
+  assert.deepEqual(ran, []);
+
+  calls = [];
+  push(bot, 'MESSAGE_CREATE', message(`<@${BOT_ID}> where`));
+  await settle(bot);
+  assert.deepEqual(sent(), [`prefix=[<@${BOT_ID}> ]`]);
+
+  calls = [];
+  push(bot, 'MESSAGE_CREATE', message('!post'));
+  await settle(bot);
+  assert.deepEqual(sent(), ['posted'], 'a returned message is not sent twice');
+
+  calls = [];
+  push(bot, 'MESSAGE_CREATE', message('!slashy'));
+  await settle(bot);
+  assert.deepEqual(sent(), ['Use `/slashy` instead.']);
+  await bot.stop();
+
+  assert.throws(
+    () =>
+      new InteractionEndpointClass(
+        { publicKey: 'a'.repeat(64), deferAfter: 3000 },
+        () => undefined,
+        silent,
+      ),
+    /deferAfter/,
+  );
 });

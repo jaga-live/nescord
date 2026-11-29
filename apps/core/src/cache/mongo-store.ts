@@ -1,7 +1,7 @@
 import { parseDuration, type Duration } from './duration';
 import { toJson } from './memory-store';
 import type { StoreFactory } from './resource-cache';
-import type { CacheSetOptions, CacheStore } from './store';
+import type { CacheSetOptions, CacheStore, CounterState } from './store';
 
 /** A `Db` from the `mongodb` package. You create, connect and close the client. */
 export interface MongoDbLike {
@@ -28,6 +28,17 @@ interface Collection {
   deleteOne(filter: object): Promise<{ deletedCount: number }>;
   deleteMany(filter: object): Promise<{ deletedCount: number }>;
   createIndex(spec: object, options: object): Promise<string>;
+  findOneAndUpdate(
+    filter: object,
+    update: object[],
+    options: object,
+  ): Promise<unknown>;
+}
+
+/** A counter written by `increment`; `v` mirrors `c` so `get` reads it too. */
+interface CounterDoc {
+  c: number;
+  exp?: Date;
 }
 
 export interface MongoStoreOptions {
@@ -156,6 +167,55 @@ export class MongoStore implements CacheStore {
     await this.collection.deleteMany(
       prefix ? { _id: { $regex: `^${escapeRegex(prefix)}` } } : {},
     );
+  }
+
+  async increment(key: string, ttl: Duration, by = 1): Promise<CounterState> {
+    const now = new Date(this.now());
+    const ttlMs = parseDuration(ttl);
+    const mirror = { $set: { v: { $toString: '$c' } } };
+    const live =
+      ttlMs > 0
+        ? { $gt: ['$exp', now] }
+        : { $eq: [{ $type: '$exp' }, 'missing'] };
+    const counted = { $and: [live, { $isNumber: '$c' }] };
+
+    await this.ensureIndex();
+
+    const options = { returnDocument: 'after', projection: { c: 1, exp: 1 } };
+    // Taking back never creates a counter: only a live one changes.
+    const result = (await (by < 0
+      ? this.collection.findOneAndUpdate(
+          this.live({ _id: key, c: { $type: 'number' } }),
+          [{ $set: { c: { $add: ['$c', by] } } }, mirror],
+          options,
+        )
+      : this.collection.findOneAndUpdate(
+          { _id: key },
+          [
+            {
+              $set: {
+                c: { $cond: [counted, { $add: ['$c', by] }, by] },
+                exp:
+                  ttlMs > 0
+                    ? { $cond: [live, '$exp', new Date(now.getTime() + ttlMs)] }
+                    : '$$REMOVE',
+              },
+            },
+            mirror,
+          ],
+          { ...options, upsert: true },
+        ))) as CounterDoc | { value: CounterDoc | null } | null;
+    // Driver 6 returns the document, older drivers wrap it in `value`.
+    const doc = result && 'value' in result ? result.value : result;
+
+    if (!doc) {
+      return { count: 0, ttl: 0 };
+    }
+
+    return {
+      count: doc.c,
+      ttl: doc.exp ? Math.max(0, doc.exp.getTime() - now.getTime()) : 0,
+    };
   }
 
   /** The client belongs to you, so this does not disconnect it. */

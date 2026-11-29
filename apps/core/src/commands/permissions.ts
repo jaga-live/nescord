@@ -1,5 +1,6 @@
 import { PermissionFlagsBits } from 'discord-api-types/v10';
 import type { Bot } from '../bot';
+import type { PermissionName } from './define';
 import { permissionNames } from './registry';
 
 export const ALL_PERMISSIONS = Object.values(PermissionFlagsBits).reduce(
@@ -81,13 +82,11 @@ export async function channelPermissions(
   return perms;
 }
 
-/** Names of the permissions in `needed` that `held` lacks. */
-export function missing(needed: bigint, held: bigint): string[] {
+/** Names of the permissions in `needed` that `held` lacks (`'BanMembers'`). */
+export function missing(needed: bigint, held: bigint): PermissionName[] {
   if (held & PermissionFlagsBits.Administrator) {
     return [];
   }
 
-  return permissionNames(needed & ~held).map((name) =>
-    name.replace(/([a-z])([A-Z])/g, '$1 $2'),
-  );
+  return permissionNames(needed & ~held);
 }

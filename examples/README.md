@@ -8,7 +8,7 @@
 2. Configure and start:
 
 ```bash
-cp examples/bot/.env.example examples/bot/.env   # add DISCORD_BOT_TOKEN and OWNER_ID
+cp examples/bot/.env.example examples/bot/.env   # add DISCORD_BOT_TOKEN and OWNER_ID (/admin stays off without it)
 npm install && npm run build
 
 npm start              # one process, cache in memory
@@ -58,6 +58,15 @@ bot/
 | Cache-first reads, `force`, `cacheOnly` | `info.js`, `admin.js` (`cache show`) |
 | Editing the cache: `remember`, `clear` | `admin.js` (`cache edit`, `cache clear`) |
 | Opt-in caches (users, audit log, bans, voice states), shared Redis cache via `REDIS_URL` | `bot.js` |
+| `before`/`after` hooks, custom answers (`messages`), `onUnknown` custom replies, HTTP interactions | `bot.js` |
+| Per-message prefixes, `ctx.prefix`, returned answers | `prefixes.js`, `prefix.js`, `roll.js` |
+| Cooldown with two windows, `editReply` | `ping.js` |
+| `defer` option, `botHasPermission`, `send` | `say.js` |
+| `deleteReply` | `mod/purge.js` |
+| Single checks (`isGuildOwner`, `outranks`, `botOutranks`) for a message per case; `canModerate`, `canManageRole` | `mod/ban.js`, `mod/index.js`, `admin.js` (`roles`) |
+| `enabled`, `meta`, a command-level `before` | `admin.js` |
+| Leaf metadata (`category`, `meta`, `description`), `hasPermission` in `/help` | `help.js` |
+| Modal (`showModal`) and its submit with `bot.respond` | `feedback.js`, `index.js` |
 | Audit log entries | `index.js` (`guildAuditLogEntryCreate`) |
 | Bans and voice states from the cache | `mod/index.js` (`unban`), `info.js` (`user`) |
 | Mutations: messages, members, roles, channels, guild | `say.js`, `mod/*`, `admin.js` |

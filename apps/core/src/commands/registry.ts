@@ -1,6 +1,7 @@
 import { PermissionFlagsBits } from 'discord-api-types/v10';
 import type { CommandContext } from './context';
 import type {
+  BeforeHook,
   Command,
   CommandContextType,
   CommandOption,
@@ -11,23 +12,54 @@ import type {
   PermissionName,
   Subcommand,
   CommandErrorHandler,
+  CooldownScope,
+  CooldownSettings,
 } from './define';
 
-/** A runnable command: a command without subcommands, or one subcommand. */
+/** One cooldown window and the level that declared it; levels below share it. */
+export interface LeafCooldown {
+  /** Store key prefix: the declaring level's path and the window's index, e.g. `ticket#0`. */
+  key: string;
+  seconds: number;
+  uses: number;
+  /** Sorted; empty means everyone shares the window. */
+  per: readonly CooldownScope[];
+}
+
+/**
+ * A runnable command: a command without subcommands, or one subcommand, with
+ * everything inherited from the levels above already merged in. Leaves are
+ * frozen; `bot.commands.allLeaves()` lists them (help commands, dashboards).
+ */
 export interface Leaf {
   /** `['ticket', 'create']` */
-  path: string[];
-  command: Command;
-  options: OptionMap;
-  run: (ctx: CommandContext<any>) => unknown;
+  readonly path: readonly string[];
+  /** The top-level definition, as written. */
+  readonly command: Command;
+  /** This leaf's own description (the subcommand's, or the command's). */
+  readonly description: string;
+  /** The command's `category`. */
+  readonly category?: string;
+  readonly options: OptionMap;
   /** Permissions of the command, its group and the subcommand together. */
-  userPermissions: bigint;
-  botPermissions: bigint;
-  slash: boolean;
-  text: boolean;
+  readonly userPermissions: bigint;
+  readonly botPermissions: bigint;
+  readonly slash: boolean;
+  readonly text: boolean;
+  /** Every window that must allow a use; empty when there is no cooldown. */
+  readonly cooldowns: readonly LeafCooldown[];
+  readonly defer?: boolean | 'ephemeral';
+  /** `meta` of every level merged (lower levels win). */
+  readonly meta: Readonly<Record<string, unknown>>;
+  readonly enabled: boolean;
+  /** Outermost first: command, group, subcommand. */
+  readonly before: readonly BeforeHook[];
   /** Most specific first: subcommand, group, command. */
-  errorHandlers: CommandErrorHandler[];
+  readonly errorHandlers: readonly CommandErrorHandler[];
+  readonly run: (ctx: CommandContext<any>) => unknown;
 }
+
+type LeafBase = Omit<Leaf, 'options' | 'run' | 'description'>;
 
 const OPTION_TYPES: Record<OptionKind, number> = {
   string: 3,
@@ -112,6 +144,11 @@ export class CommandRegistry {
     return [...this.leaves.values()];
   }
 
+  /** Looks up a command by its name. */
+  byName(name: string): Command | undefined {
+    return this.commands.find((c) => c.name === name);
+  }
+
   /** Looks up a text command by name or alias. */
   byTextName(name: string): Command | undefined {
     return this.textNames.get(name.toLowerCase());
@@ -125,7 +162,7 @@ export class CommandRegistry {
   }
 
   private index(command: Command): void {
-    const base = {
+    const base: LeafBase = {
       path: [command.name],
       command,
       userPermissions: permissionBits(command.permissions?.user),
@@ -133,11 +170,20 @@ export class CommandRegistry {
       slash: command.slash !== false,
       text: command.text !== false,
       errorHandlers: command.onError ? [command.onError] : [],
+      before: command.before ? [command.before] : [],
+      cooldowns: cooldownsOf(command, command.name) ?? [],
+      defer: command.defer,
+      meta: { ...command.meta },
+      enabled: command.enabled !== false,
+      category: command.category,
     };
     const subcommands = 'subcommands' in command ? command.subcommands : null;
 
     if (!subcommands) {
-      const def = command as unknown as Pick<Subcommand, 'options' | 'run'>;
+      const def = command as unknown as Pick<
+        Subcommand,
+        'options' | 'run' | 'description'
+      >;
 
       if (typeof def.run !== 'function') {
         throw new Error(`command "${command.name}" needs run() or subcommands`);
@@ -184,7 +230,7 @@ export class CommandRegistry {
       }
     }
 
-    if (base.text) {
+    if (base.text && base.enabled) {
       for (const name of [command.name, ...(command.aliases ?? [])]) {
         const key = name.toLowerCase();
         const taken = this.textNames.get(key);
@@ -201,8 +247,8 @@ export class CommandRegistry {
   }
 
   private addLeaf(
-    leaf: Omit<Leaf, 'options' | 'run'>,
-    def: Pick<Subcommand, 'options' | 'run'>,
+    leaf: LeafBase,
+    def: Pick<Subcommand, 'options' | 'run' | 'description'>,
   ): void {
     const where = `"${leaf.path.join(' ')}"`;
 
@@ -213,11 +259,29 @@ export class CommandRegistry {
     const options = def.options ?? {};
 
     checkOptions(options, where);
-    this.leaves.set(leaf.path.join(' '), { ...leaf, options, run: def.run });
+
+    if (!leaf.enabled) {
+      return;
+    }
+
+    this.leaves.set(
+      leaf.path.join(' '),
+      Object.freeze({
+        ...leaf,
+        path: Object.freeze([...leaf.path]),
+        description: def.description,
+        options: Object.freeze({ ...options }),
+        meta: Object.freeze({ ...leaf.meta }),
+        cooldowns: Object.freeze(leaf.cooldowns),
+        before: Object.freeze([...leaf.before]),
+        errorHandlers: Object.freeze([...leaf.errorHandlers]),
+        run: def.run,
+      }),
+    );
   }
 
   private toDiscord(command: Command): object | null {
-    if (command.slash === false) {
+    if (command.slash === false || command.enabled === false) {
       return null;
     }
 
@@ -239,7 +303,7 @@ export class CommandRegistry {
     }
 
     const children = Object.entries(command.subcommands)
-      .filter(([, child]) => child.slash !== false)
+      .filter(([, child]) => child.slash !== false && child.enabled !== false)
       .map(([name, child]) =>
         child.kind === 'group'
           ? {
@@ -247,7 +311,9 @@ export class CommandRegistry {
               name,
               description: child.description,
               options: Object.entries(child.subcommands)
-                .filter(([, sub]) => sub.slash !== false)
+                .filter(
+                  ([, sub]) => sub.slash !== false && sub.enabled !== false,
+                )
                 .map(([subName, sub]) => subcommandJson(subName, sub)),
             }
           : subcommandJson(name, child),
@@ -315,10 +381,10 @@ function optionsJson(options: OptionMap) {
 }
 
 function merge(
-  parent: Omit<Leaf, 'options' | 'run'>,
+  parent: LeafBase,
   child: Subcommand | Group,
   path: string[],
-): Omit<Leaf, 'options' | 'run'> {
+): LeafBase {
   const where = `"${path.join(' ')}"`;
 
   checkName(path[path.length - 1], where);
@@ -336,7 +402,60 @@ function merge(
     errorHandlers: child.onError
       ? [child.onError, ...parent.errorHandlers]
       : parent.errorHandlers,
+    before: child.before ? [...parent.before, child.before] : parent.before,
+    cooldowns: cooldownsOf(child, path.join(' ')) ?? parent.cooldowns,
+    defer: child.defer ?? parent.defer,
+    meta: { ...parent.meta, ...child.meta },
+    enabled: parent.enabled && child.enabled !== false,
+    category: parent.category,
   };
+}
+
+const COOLDOWN_SCOPES = new Set<string>(['user', 'channel', 'guild']);
+
+function cooldownsOf(
+  level: Pick<Subcommand, 'cooldown'>,
+  path: string,
+): LeafCooldown[] | undefined {
+  if (level.cooldown === undefined) {
+    return undefined;
+  }
+
+  const list = [level.cooldown].flat();
+
+  if (!list.length) {
+    throw new Error(`"${path}": cooldown needs at least one window`);
+  }
+
+  return list.map((entry, index) => {
+    const settings: CooldownSettings =
+      typeof entry === 'number' ? { seconds: entry } : entry;
+    const { seconds, uses = 1, per = ['guild', 'user'] } = settings;
+    const scopes = per === 'global' ? [] : [per].flat();
+
+    if (!(seconds > 0) || !Number.isFinite(seconds)) {
+      throw new Error(`"${path}": cooldown seconds must be above 0`);
+    }
+
+    if (!Number.isInteger(uses) || uses < 1) {
+      throw new Error(
+        `"${path}": cooldown uses must be a whole number above 0`,
+      );
+    }
+
+    if (!scopes.every((scope) => COOLDOWN_SCOPES.has(scope))) {
+      throw new Error(
+        `"${path}": cooldown per must be 'global' or user, channel and guild`,
+      );
+    }
+
+    return Object.freeze({
+      key: `${path}#${index}`,
+      seconds,
+      uses,
+      per: Object.freeze([...new Set(scopes)].sort()),
+    });
+  });
 }
 
 function checkName(name: string, where: string): void {

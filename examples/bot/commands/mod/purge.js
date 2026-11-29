@@ -24,5 +24,10 @@ module.exports = subcommand({
       content: `Deleted ${messages.length} messages`,
       ephemeral: true,
     });
+
+    // Text commands answer in the channel, so remove the note after a while.
+    if (ctx.source === 'text') {
+      setTimeout(() => ctx.deleteReply().catch(() => undefined), 5000);
+    }
   },
 });

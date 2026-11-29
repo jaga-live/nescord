@@ -8,8 +8,11 @@ export {
   isCommand,
 } from './commands/define';
 export type {
+  BeforeHook,
   Command,
   CommandContextType,
+  CooldownScope,
+  CooldownSettings,
   CommandOption,
   CommandPermissions,
   Group,
@@ -25,9 +28,11 @@ export type {
   SubcommandConfig,
 } from './commands/define';
 export type {
+  BeforeContext,
   CommandContext,
   ReplyBody,
   ReplyOptions,
+  Target,
 } from './commands/context';
 export {
   ChannelType,
@@ -38,12 +43,21 @@ export { Checks } from './checks';
 export { CACHE_EVENTS } from './cache-sync';
 export { loadCommands } from './commands/loader';
 export { CommandRegistry } from './commands/registry';
-export { CommandRouter } from './commands/router';
+export type { Leaf, LeafCooldown } from './commands/registry';
+export { CommandRouter, DEFAULT_MESSAGES } from './commands/router';
 export type {
+  AfterHook,
   CommandErrorHandler,
+  CommandMessages,
+  MessageContext,
   RouterOptions,
   TextCommandOptions,
+  UnknownTextCommand,
 } from './commands/router';
+export { Cooldowns } from './commands/cooldowns';
+export type { CooldownUser } from './commands/cooldowns';
+export { InteractionEndpoint } from './interactions';
+export type { InteractionCallback, InteractionsOptions } from './interactions';
 export { parseSyncMode } from './commands/sync';
 export type { SyncMode, SyncResult, SyncTarget } from './commands/sync';
 export { Dispatcher } from './dispatcher';
@@ -63,7 +77,7 @@ export { AuditLogs } from './resources/audit-logs';
 export { Bans } from './resources/bans';
 export { VoiceStates } from './resources/voice-states';
 
-export type { CacheStore, CacheSetOptions } from './cache/store';
+export type { CacheStore, CacheSetOptions, CounterState } from './cache/store';
 export type { Duration } from './cache/duration';
 export { parseDuration } from './cache/duration';
 export { MemoryStore } from './cache/memory-store';

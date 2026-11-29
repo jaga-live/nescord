@@ -9,6 +9,7 @@ import {
   Gateway,
   HttpForwarder,
   type EventName,
+  type InteractionDto,
   type ForwarderOptions,
   type GatewayOptions,
   type GatewayPacket,
@@ -16,9 +17,14 @@ import {
 import { CACHE_EVENTS, syncCache } from './cache-sync';
 import {
   createResourceStores,
+  memory,
   RESOURCE_NAMES,
   type CacheOptions,
+  type ResourceLimits,
+  type StoreFactory,
 } from './cache/resource-cache';
+import type { CacheStore } from './cache/store';
+import { Cooldowns } from './commands/cooldowns';
 import type { Command } from './commands/define';
 import { loadCommands } from './commands/loader';
 import { CommandRegistry } from './commands/registry';
@@ -31,6 +37,11 @@ import {
 } from './commands/sync';
 import { Dispatcher, type Handler } from './dispatcher';
 import { EventServer } from './event-server';
+import {
+  InteractionEndpoint,
+  type InteractionCallback,
+  type InteractionsOptions,
+} from './interactions';
 import { AuditLogs } from './resources/audit-logs';
 import { Bans } from './resources/bans';
 import { Channels } from './resources/channels';
@@ -84,6 +95,12 @@ export interface CommandsOptions extends RouterOptions {
    * syncs, so replicas never register twice.
    */
   sync?: SyncMode;
+  /**
+   * Where cooldowns are counted. Defaults to `cache.store` (keys under
+   * `command`), else memory. Workers need a shared store when any command has
+   * a cooldown, so every replica sees the same count.
+   */
+  store?: CacheStore | StoreFactory;
 }
 
 export interface BotOptions {
@@ -117,6 +134,13 @@ export interface BotOptions {
   cache?: CacheOptions;
   /** Slash and text commands. */
   commands?: CommandsOptions;
+  /**
+   * Receive interactions over HTTP: set your portal's Interactions Endpoint
+   * URL to this bot. Served by the `all` role (on `interactions.port`) and by
+   * workers (next to `/events`). Discord then stops sending them over the
+   * gateway, and they reach the same handlers and commands.
+   */
+  interactions?: InteractionsOptions;
   /** Defaults to JSON lines on stdout and stderr. */
   logger?: Logger;
 }
@@ -155,6 +179,7 @@ export class Bot {
   private readonly secret?: string;
   private readonly dispatcher: Dispatcher;
   private readonly stops: Array<() => Promise<void>> = [];
+  private interactionEndpoint?: InteractionEndpoint;
 
   constructor(private readonly options: BotOptions) {
     if (!options.token) {
@@ -236,10 +261,38 @@ export class Bot {
     }
 
     this.logger.info('starting', { role: this.role });
+
+    if (
+      this.options.interactions &&
+      (this.role === 'all' || this.role === 'worker')
+    ) {
+      this.interactionEndpoint = new InteractionEndpoint(
+        this.options.interactions,
+        (packet) => this.dispatcher.push(packet),
+        this.logger,
+      );
+    }
+
     await this.startCommands();
 
     if (this.role === 'all') {
       this.stops.push(() => this.dispatcher.idle());
+
+      if (this.interactionEndpoint) {
+        const server = new EventServer(
+          {
+            port: this.options.interactions?.port ?? 3000,
+            events: false,
+            interactions: this.interactionEndpoint,
+          },
+          this.dispatcher,
+          this.logger,
+        );
+
+        await server.listen();
+        this.stops.push(() => server.close());
+      }
+
       await this.connectGateway((packet) => this.dispatcher.push(packet));
     }
 
@@ -261,7 +314,11 @@ export class Bot {
 
     if (this.role === 'worker') {
       const server = new EventServer(
-        { port: split.workerPort, secret: this.secret },
+        {
+          port: split.workerPort,
+          secret: this.secret,
+          interactions: this.interactionEndpoint,
+        },
         this.dispatcher,
         this.logger,
       );
@@ -284,6 +341,35 @@ export class Bot {
       await proxy.listen();
       this.stops.push(() => proxy.close());
     }
+  }
+
+  /**
+   * Sends the first response to an interaction: back through the HTTP
+   * request when it came over the interactions endpoint, else through
+   * Discord's callback API. Resolves `'deferred'` when nescord had already
+   * acknowledged it (an HTTP interaction past `deferAfter`); edit the original
+   * response then. Commands call this for you through `ctx.reply`.
+   * @example await bot.respond(interaction, { type: 4, data: { content: 'Hi' } });
+   */
+  async respond(
+    interaction: Pick<InteractionDto, 'id' | 'token'>,
+    body: InteractionCallback,
+  ): Promise<'sent' | 'deferred'> {
+    const how = this.interactionEndpoint?.answer(interaction.id, body);
+
+    if (how === 'deferred') {
+      return 'deferred';
+    }
+
+    if (how !== 'http') {
+      await this.rest.interaction.createResponse(
+        interaction.id,
+        interaction.token,
+        body,
+      );
+    }
+
+    return 'sent';
   }
 
   /**
@@ -333,11 +419,39 @@ export class Bot {
     this.logger.info('commands loaded', { count: this.commands.size });
 
     if (runs) {
+      const cooled = this.commands
+        .allLeaves()
+        .some((leaf) => leaf.cooldowns.length);
+      const store = cooled ? this.commandStore() : undefined;
+
+      if (store?.local && this.role === 'worker') {
+        throw new Error(
+          'Commands with a cooldown need a shared store on workers: set cache.store or commands.store to redis({ client }) or mongo({ db })',
+        );
+      }
+
+      // Several `all` processes (one per shard range) only agree on windows
+      // tied to a server or channel: those always reach the same shard.
+      const spansShards = this.commands
+        .allLeaves()
+        .some((leaf) =>
+          leaf.cooldowns.some(
+            (w) => !w.per.includes('guild') && !w.per.includes('channel'),
+          ),
+        );
+
+      if (store?.local && this.options.gateway?.shardIds && spansShards) {
+        this.logger.warn(
+          'cooldowns per user or global are counted per process here; use a shared commands.store when you run several processes',
+        );
+      }
+
       const router = new CommandRouter(
         this,
         this.commands,
         this.logger,
         options,
+        store && new Cooldowns(store),
       );
 
       this.on('interactionCreate', router.onInteraction);
@@ -349,6 +463,25 @@ export class Bot {
         (err) => this.logger.error('slash command sync failed', { err }),
       );
     }
+  }
+
+  private commandStore(): CacheStore {
+    const { store } = this.options.commands ?? {};
+
+    if (store && typeof store === 'object') {
+      return store;
+    }
+
+    // Factories are typed for cache resources; commands get their own name.
+    const factory = (store ?? this.options.cache?.store ?? memory()) as (
+      name: string,
+      limits: ResourceLimits,
+    ) => CacheStore;
+    const created = factory('command', { ttl: 0, max: 100_000 });
+
+    this.stops.push(() => created.close());
+
+    return created;
   }
 
   private async loadCommands(): Promise<CommandRegistry> {

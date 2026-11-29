@@ -1,4 +1,4 @@
-import type { GuildMessageDto } from '@nescord/ws';
+import type { GuildMemberDto, GuildMessageDto } from '@nescord/ws';
 import type { Bot } from '../bot';
 import type { CommandOption, OptionMap } from './define';
 
@@ -168,13 +168,23 @@ async function convert(
     case 'user':
     case 'member': {
       const id = matchId(MENTION.user, raw);
+
+      if (!id) {
+        const member = await memberByName(bot, message.guildId, raw);
+
+        return (
+          (member && (o.kind === 'user' ? member.user : member)) || {
+            error: `no ${o.kind} "${raw}"`,
+          }
+        );
+      }
+
       const found =
-        id &&
-        (o.kind === 'user'
+        o.kind === 'user'
           ? await bot.users.get(id)
           : message.guildId
             ? await bot.members.get(message.guildId, id)
-            : null);
+            : null;
 
       return found || { error: `no ${o.kind} "${raw}"` };
     }
@@ -206,6 +216,29 @@ async function convert(
   return { error: 'unsupported option' };
 }
 
+/** A member whose username, display name or nickname is exactly `name` (any case). */
+async function memberByName(
+  bot: Bot,
+  guildId: string | null | undefined,
+  name: string,
+): Promise<GuildMemberDto | undefined> {
+  if (!guildId || name.length > 32) {
+    return undefined;
+  }
+
+  const wanted = name.toLowerCase();
+  // A failed search (missing access, outage) reads as "not found".
+  const found = await bot.members
+    .search(guildId, name, 5)
+    .catch(() => [] as GuildMemberDto[]);
+
+  return found.find((m) =>
+    [m.user?.username, m.user?.globalName, m.nick].some(
+      (n) => n?.toLowerCase() === wanted,
+    ),
+  );
+}
+
 function matchId(pattern: RegExp, raw: string): string | undefined {
   const m = raw.match(pattern);
 
@@ -213,7 +246,7 @@ function matchId(pattern: RegExp, raw: string): string | undefined {
 }
 
 /** `ticket create <topic> [priority]` */
-export function usage(path: string[], options: OptionMap): string {
+export function usage(path: readonly string[], options: OptionMap): string {
   const parts = Object.entries(options).map(([name, o]) => {
     const label = o.kind === 'attachment' ? `${name}: file` : name;
 

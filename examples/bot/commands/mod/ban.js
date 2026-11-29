@@ -1,5 +1,4 @@
 const {
-  Checks,
   DiscordAPIError,
   PermissionFlagsBits,
   option,
@@ -23,10 +22,29 @@ module.exports = subcommand({
   async run(ctx) {
     const { user, days = 0, reason } = ctx.options;
 
-    // Checks answer yes or no; what to do about a "no" is up to you.
-    if (!(await Checks.outranks(ctx.bot, ctx.guildId, ctx.user.id, user.id))) {
+    // Each check answers yes or no, so every case gets its own message.
+    // ctx.canModerate(user) does all of them at once when one message is enough.
+    if (user.id === ctx.user.id) {
+      return ctx.reply({ content: "You can't ban yourself.", ephemeral: true });
+    }
+
+    if (await ctx.isGuildOwner(user)) {
+      return ctx.reply({
+        content: "The owner can't be banned.",
+        ephemeral: true,
+      });
+    }
+
+    if (!(await ctx.outranks(user))) {
       return ctx.reply({
         content: 'You can only ban members below your highest role.',
+        ephemeral: true,
+      });
+    }
+
+    if (!(await ctx.botOutranks(user))) {
+      return ctx.reply({
+        content: 'My highest role must be above theirs.',
         ephemeral: true,
       });
     }

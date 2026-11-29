@@ -9,6 +9,12 @@ export interface CacheSetOptions {
   ttl?: Duration;
 }
 
+export interface CounterState {
+  count: number;
+  /** ms until the counter expires; 0 when it never does. */
+  ttl: number;
+}
+
 /**
  * The one interface every cache backend implements (memory, Redis, MongoDB, ...).
  *
@@ -57,6 +63,16 @@ export interface CacheStore {
    * Use it to purge a namespace or a guild, e.g. `clear('member:123456:')`.
    */
   clear(prefix?: string): Promise<void>;
+
+  /**
+   * Optional. Adds `by` to the counter at `key` in one atomic step; a new counter
+   * expires `ttl` after it was created. Returns the new count and the ms left
+   * until it expires. `by` defaults to 1; a negative `by` on a missing or
+   * expired counter changes nothing and returns `{ count: 0, ttl: 0 }`.
+   * Command cooldowns use it, so replicas share one count;
+   * without it they fall back to `get` + `set`, where two racing uses can both pass.
+   */
+  increment?(key: string, ttl: Duration, by?: number): Promise<CounterState>;
 
   /** Releases timers and connections the store opened. Safe to call more than once. */
   close(): Promise<void>;

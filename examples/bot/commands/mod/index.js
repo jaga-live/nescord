@@ -10,6 +10,7 @@ const {
 module.exports = command({
   name: 'mod',
   description: 'Moderation',
+  category: 'Moderation',
   // Members without Moderate Members don't see /mod at all.
   permissions: { user: [PermissionFlagsBits.ModerateMembers] },
   subcommands: {
@@ -29,6 +30,14 @@ module.exports = command({
       },
       async run(ctx) {
         const { member, reason } = ctx.options;
+
+        // Not yourself, the owner or the bot, and below both your and my roles.
+        if (!(await ctx.canModerate(member))) {
+          return ctx.reply({
+            content: "You can't kick them.",
+            ephemeral: true,
+          });
+        }
 
         await ctx.bot.members.kick(ctx.guildId, member.id, reason);
         await ctx.reply(`Kicked ${member.user.username}`);

@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import type { Logger } from '@nescord/rest';
 import type { EventBatch } from '@nescord/ws';
 import type { Dispatcher } from './dispatcher';
+import type { InteractionEndpoint } from './interactions';
 
 export interface EventServerOptions {
   port?: number;
@@ -16,12 +17,17 @@ export interface EventServerOptions {
   secret?: string;
   /** Default 5 MB. */
   maxBodyBytes?: number;
+  /** Serve `POST /events` from the gateway. Default `true`; the `all` role only serves interactions. */
+  events?: boolean;
+  /** Serve Discord's HTTP interactions on `interactions.path`. */
+  interactions?: InteractionEndpoint;
 }
 
 /**
  * Worker endpoint that receives batches from the gateway's `HttpForwarder`.
  * `POST /events` → 202 once the batch is accepted. `GET /health` reports how
- * many events are still being handled.
+ * many events are still being handled. With an `InteractionEndpoint` it also
+ * answers Discord's HTTP interactions (signed by Discord, not the shared secret).
  */
 export class EventServer {
   private readonly server: Server;
@@ -37,6 +43,10 @@ export class EventServer {
         reply(res, 500);
       });
     });
+  }
+
+  private get limit(): number {
+    return this.options.maxBodyBytes ?? 5 * 1024 * 1024;
   }
 
   listen(): Promise<AddressInfo> {
@@ -68,7 +78,27 @@ export class EventServer {
       return reply(res, 200, { pending: this.dispatcher.size });
     }
 
-    if (req.method !== 'POST' || path !== '/events') {
+    const interactions = this.options.interactions;
+
+    if (req.method === 'POST' && interactions && path === interactions.path) {
+      const body = await readBody(req, this.limit);
+
+      if (body === undefined) {
+        res.writeHead(413, { connection: 'close' }).end(() => req.destroy());
+
+        return;
+      }
+
+      const [status, payload] = await interactions.handle(req.headers, body);
+
+      return reply(res, status, payload);
+    }
+
+    if (
+      req.method !== 'POST' ||
+      path !== '/events' ||
+      this.options.events === false
+    ) {
       req.resume();
 
       return reply(res, 404);
@@ -83,10 +113,7 @@ export class EventServer {
       return reply(res, 401);
     }
 
-    const body = await readBody(
-      req,
-      this.options.maxBodyBytes ?? 5 * 1024 * 1024,
-    );
+    const body = await readBody(req, this.limit);
 
     if (body === undefined) {
       res.writeHead(413, { connection: 'close' }).end(() => req.destroy());
