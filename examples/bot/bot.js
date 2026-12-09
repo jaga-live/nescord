@@ -104,6 +104,14 @@ const bot = createBot({
   // this bot's /interactions (port 3000, or the worker's port in split mode).
   interactions: process.env.DISCORD_PUBLIC_KEY ? {} : undefined,
 
+  // /ask, /confirm and /feedback wait for an answer with a plain await. With
+  // several workers, Redis lets the replica that waits receive it.
+  collectors: {
+    client: redisClient, // required on workers
+    denied: 'Only the person who ran the command can use this.',
+    drain: '20s', // a stopping worker lets open waits finish for this long
+  },
+
   // Guilds, channels, roles and members are cached by default. Turn others on
   // with true or { ttl, max }; false turns one off. max only applies in memory.
   cache: {

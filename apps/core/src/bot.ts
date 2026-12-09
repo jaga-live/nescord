@@ -9,7 +9,6 @@ import {
   Gateway,
   HttpForwarder,
   type EventName,
-  type InteractionDto,
   type ForwarderOptions,
   type GatewayOptions,
   type GatewayPacket,
@@ -23,6 +22,22 @@ import {
   type ResourceLimits,
   type StoreFactory,
 } from './cache/resource-cache';
+import {
+  RedisBus,
+  type CollectorBus,
+  type InteractionRef,
+} from './collectors/bus';
+import type { RedisClientLike } from './cache/redis-store';
+import {
+  Collectors,
+  type AwaitComponentOptions,
+  type AwaitMessageOptions,
+  type AwaitModalOptions,
+  type CollectorAnswer,
+  type InteractionWait,
+} from './collectors/collectors';
+import { parseDuration, type Duration } from './cache/duration';
+import type { GuildMessageDto } from '@nescord/ws';
 import type { CacheStore } from './cache/store';
 import { Cooldowns } from './commands/cooldowns';
 import type { Command } from './commands/define';
@@ -38,6 +53,7 @@ import {
 import { Dispatcher, type Handler } from './dispatcher';
 import { EventServer } from './event-server';
 import {
+  answerLate,
   InteractionEndpoint,
   type InteractionCallback,
   type InteractionsOptions,
@@ -103,6 +119,35 @@ export interface CommandsOptions extends RouterOptions {
   store?: CacheStore | StoreFactory;
 }
 
+export interface CollectorsOptions {
+  /**
+   * A connected `redis` or `ioredis` client. Required on workers: it lets the
+   * replica that waits for a click or message receive it, whichever replica
+   * Discord's event reached. Not needed for the `all` role.
+   */
+  client?: RedisClientLike;
+  /** Key prefix for the message-wait hash and replica channels. Give each bot its own when several share one Redis. Default `nescord:`. */
+  prefix?: string;
+  /**
+   * What a click or submit gets when its wait already ended (or its replica
+   * restarted): a message, a function returning one, or `null` for silence.
+   * Default: an ephemeral "This has expired. Run the command again."
+   */
+  expired?: CollectorAnswer;
+  /**
+   * What a click or submit gets when the wait's `userId` or `filter` turns it
+   * down; the wait goes on. Default: an ephemeral "This isn't for you."
+   */
+  denied?: CollectorAnswer;
+  /**
+   * How long a stopping worker keeps its open waits, after it stops taking
+   * events: clicks still reach it through Redis. Waits left after it end with
+   * `null`. Default `'20s'`, inside Kubernetes' 30 s grace period. `0` ends
+   * them at once.
+   */
+  drain?: Duration;
+}
+
 export interface BotOptions {
   /** Your bot token from the Discord developer portal. Keep it in an env variable. */
   token: string;
@@ -141,6 +186,8 @@ export interface BotOptions {
    * gateway, and they reach the same handlers and commands.
    */
   interactions?: InteractionsOptions;
+  /** `awaitComponent`, `awaitModal` and `awaitMessage`: split-mode settings. */
+  collectors?: CollectorsOptions;
   /** Defaults to JSON lines on stdout and stderr. */
   logger?: Logger;
 }
@@ -178,6 +225,7 @@ export class Bot {
   private readonly logger: Logger;
   private readonly secret?: string;
   private readonly dispatcher: Dispatcher;
+  private readonly collectors: Collectors;
   private readonly stops: Array<() => Promise<void>> = [];
   private interactionEndpoint?: InteractionEndpoint;
 
@@ -213,6 +261,59 @@ export class Bot {
       (type, data) => syncCache(this, type, data),
       this.logger,
     );
+
+    const { client, prefix, expired, denied } = options.collectors ?? {};
+    const bus: CollectorBus | undefined = client
+      ? new RedisBus(client, prefix ?? 'nescord:', this.logger)
+      : undefined;
+
+    this.collectors = new Collectors({
+      respond: (interaction, body) => this.respond(interaction, body),
+      answerHere: (interaction, body) => this.respondHere(interaction, body),
+      holds: (id) => this.interactionEndpoint?.holds(id) ?? false,
+      logger: this.logger,
+      shared: this.role === 'worker',
+      bus,
+      expired,
+      denied,
+    });
+  }
+
+  /**
+   * Waits for a click on a button or select menu. Put `wait.customId(name)`
+   * on the components you send; the click resolves the wait with
+   * `data.customId` set to `name` (answer it with `respond`, e.g. type 7 to
+   * update the message), or `null` when `timeout` (default 60 s) passes. The
+   * code after `await` runs once, on the replica that waits. Clicks after
+   * that, or after a restart, get the `collectors.expired` answer.
+   * @example
+   * const wait = bot.awaitComponent({ userId });
+   * // send a button with custom_id: wait.customId('yes')
+   * const click = await wait;
+   */
+  awaitComponent(options?: AwaitComponentOptions): InteractionWait {
+    this.requireEvent(EventType.InteractionCreate);
+
+    return this.collectors.awaitComponent(options);
+  }
+
+  /** Waits for the submit of a modal shown with `custom_id: wait.customId(name)`; `null` on timeout. */
+  awaitModal(options?: AwaitModalOptions): InteractionWait {
+    this.requireEvent(EventType.InteractionCreate);
+
+    return this.collectors.awaitModal(options);
+  }
+
+  /**
+   * Waits for the next message in a channel (from `userId` when given; bots
+   * never count); `null` on timeout. With the `messageCreate` event filtered
+   * out in `events`, it throws.
+   * @example const answer = await bot.awaitMessage({ channelId, userId });
+   */
+  awaitMessage(options: AwaitMessageOptions): Promise<GuildMessageDto | null> {
+    this.requireEvent(EventType.MessageCreate);
+
+    return this.collectors.awaitMessage(options);
   }
 
   /**
@@ -273,6 +374,7 @@ export class Bot {
       );
     }
 
+    await this.startCollectors();
     await this.startCommands();
 
     if (this.role === 'all') {
@@ -324,8 +426,15 @@ export class Bot {
       );
 
       await server.listen();
+      // Run in reverse: stop taking events, let waits finish (clicks still
+      // arrive through Redis), end the rest, then let handlers finish.
       this.stops.push(
         () => this.dispatcher.idle(),
+        () => this.collectors.close(),
+        () =>
+          this.collectors.drain(
+            parseDuration(this.options.collectors?.drain ?? '20s'),
+          ),
         () => server.close(),
       );
     }
@@ -341,33 +450,55 @@ export class Bot {
       await proxy.listen();
       this.stops.push(() => proxy.close());
     }
+
+    // Last, so it runs first on stop: waiting handlers finish before the drain.
+    if (this.role === 'all') {
+      this.stops.push(() => this.collectors.close());
+    }
   }
 
   /**
    * Sends the first response to an interaction: back through the HTTP
-   * request when it came over the interactions endpoint, else through
-   * Discord's callback API. Resolves `'deferred'` when nescord had already
-   * acknowledged it (an HTTP interaction past `deferAfter`); edit the original
-   * response then. Commands call this for you through `ctx.reply`.
+   * request when it came over the interactions endpoint (on whichever
+   * replica holds it), else through Discord's callback API. When nescord had
+   * already acknowledged it (an HTTP interaction past `deferAfter`), a
+   * message edits the "thinking" response or becomes a follow-up, and an
+   * update (type 7) edits the clicked message; it then resolves `'deferred'`.
+   * Commands call this for you through `ctx.reply`.
    * @example await bot.respond(interaction, { type: 4, data: { content: 'Hi' } });
    */
   async respond(
-    interaction: Pick<InteractionDto, 'id' | 'token'>,
+    interaction: InteractionRef,
+    body: InteractionCallback,
+  ): Promise<'sent' | 'deferred'> {
+    if (await this.collectors.relay(interaction, body)) {
+      return 'sent';
+    }
+
+    return this.respondHere(interaction, body);
+  }
+
+  private async respondHere(
+    interaction: InteractionRef,
     body: InteractionCallback,
   ): Promise<'sent' | 'deferred'> {
     const how = this.interactionEndpoint?.answer(interaction.id, body);
 
-    if (how === 'deferred') {
+    if (how === 'http') {
+      return 'sent';
+    }
+
+    if (how) {
+      await answerLate(this.rest, interaction, how.acknowledged, body);
+
       return 'deferred';
     }
 
-    if (how !== 'http') {
-      await this.rest.interaction.createResponse(
-        interaction.id,
-        interaction.token,
-        body,
-      );
-    }
+    await this.rest.interaction.createResponse(
+      interaction.id,
+      interaction.token,
+      body,
+    );
 
     return 'sent';
   }
@@ -385,6 +516,37 @@ export class Bot {
     this.commands ??= await this.loadCommands();
 
     return syncCommands(this, this.commands, target, this.logger);
+  }
+
+  private async startCollectors(): Promise<void> {
+    if (this.role !== 'all' && this.role !== 'worker') {
+      return;
+    }
+
+    if (this.role === 'worker' && !this.options.collectors?.client) {
+      this.logger.warn(
+        'awaitComponent, awaitModal and awaitMessage are off on this worker: set collectors.client to a connected redis client to use them',
+      );
+    }
+
+    await this.collectors.start();
+    this.on('interactionCreate', this.collectors.onInteraction);
+    this.on('messageCreate', this.collectors.onMessage);
+  }
+
+  private requireEvent(type: EventType): void {
+    const { events, commands, interactions } = this.options;
+    const forwarded =
+      !events ||
+      events.includes(type) ||
+      commands ||
+      (type === EventType.InteractionCreate && interactions);
+
+    if (!forwarded) {
+      throw new Error(
+        `Waiting for this needs the ${type} event: add EventType.${type[0].toUpperCase()}${type.slice(1)} to events`,
+      );
+    }
   }
 
   private async startCommands(): Promise<void> {

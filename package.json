@@ -17,7 +17,7 @@
     "pack:core": "npm --prefix ./apps/core run pack",
     "lint": "eslint .",
     "start": "npm start --workspace=examples/bot",
-    "test": "npm run build && node --test \"apps/ws/lib/**/*.test.js\" && npm test --prefix ./apps/core",
+    "test": "npm run build && node --test \"apps/ws/lib/**/*.test.js\" \"apps/rest/lib/**/*.test.js\" && npm test --prefix ./apps/core",
     "start:split": "concurrently -n rest,worker,gateway \"npm run start:rest --workspace=examples/bot\" \"npm run start:worker --workspace=examples/bot\" \"npm run start:gateway --workspace=examples/bot\"",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

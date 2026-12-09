@@ -1,4 +1,4 @@
-import type { SendMessageBody } from '@nescord/rest';
+import { route, type SendMessageBody } from '@nescord/rest';
 import type {
   GuildMemberDto,
   GuildMessageDto,
@@ -7,6 +7,12 @@ import type {
 } from '@nescord/ws';
 import type { APIModalInteractionResponseCallbackData } from 'discord-api-types/v10';
 import type { Bot } from '../bot';
+import type {
+  AwaitComponentOptions,
+  InteractionWait,
+  AwaitMessageOptions,
+  AwaitModalOptions,
+} from '../collectors/collectors';
 import type { Command, InferOptions, PermissionInput } from './define';
 
 export interface ReplyOptions extends SendMessageBody {
@@ -73,6 +79,30 @@ export interface CommandContext<O = {}> {
    * `defer`). Its submit arrives as an `interactionCreate` event.
    */
   showModal(modal: APIModalInteractionResponseCallbackData): Promise<void>;
+  /**
+   * Waits for the next message from the command's user in this channel (or
+   * from `userId`, or anyone with `userId: null`); `null` on timeout.
+   * Start it before sending the prompt if the answer could come at once.
+   */
+  awaitMessage(
+    options?: Partial<Omit<AwaitMessageOptions, 'userId'>> & {
+      userId?: string | null;
+    },
+  ): Promise<GuildMessageDto | null>;
+  /**
+   * Waits for a click on a component that carries `wait.customId(name)`;
+   * only the command's user unless `userId` is given (`null`: anyone), others
+   * get the `denied` answer. `null` on timeout.
+   */
+  awaitComponent(
+    options?: Omit<AwaitComponentOptions, 'userId'> & {
+      userId?: string | null;
+    },
+  ): InteractionWait;
+  /** Waits for the submit of a modal shown with `custom_id: wait.customId(name)`; only the command's user unless `userId` is given (`null`: anyone). `null` on timeout. */
+  awaitModal(
+    options?: Omit<AwaitModalOptions, 'userId'> & { userId?: string | null },
+  ): InteractionWait;
   /**
    * Whether the user has every permission given, in this channel unless
    * another `channelId` is given. Always false in DMs.
@@ -141,7 +171,10 @@ export function isReplyBody(value: unknown): value is ReplyBody {
   );
 }
 
-function toMessage(body: ReplyBody, ephemeral: boolean): SendMessageBody {
+export function toMessage(
+  body: ReplyBody,
+  ephemeral: boolean,
+): SendMessageBody {
   const { ephemeral: wanted, ...rest }: ReplyOptions =
     typeof body === 'string' ? { content: body } : body;
   const flags = (rest.flags ?? 0) | (ephemeral && wanted ? EPHEMERAL : 0);
@@ -160,9 +193,8 @@ export function slashResponder(
   const { token, applicationId: appId } = interaction;
   const api = bot.rest.interaction;
   let state: 'none' | 'deferred' | 'replied' = 'none';
-  /** Sends the first response; false when nescord had already acknowledged it. */
-  const first = async (body: { type: number; data?: unknown }) =>
-    (await bot.respond(interaction, body)) === 'sent';
+  // bot.respond turns a first answer that comes after nescord's own
+  // acknowledgement into the matching edit, so state moves on either way.
   const responder: Responder = {
     get replied() {
       return state === 'replied';
@@ -170,7 +202,8 @@ export function slashResponder(
     async reply(body) {
       const data = toMessage(body, true);
 
-      if (state === 'none' && (await first({ type: 4, data }))) {
+      if (state === 'none') {
+        await bot.respond(interaction, { type: 4, data });
         state = 'replied';
 
         return;
@@ -203,7 +236,10 @@ export function slashResponder(
         return;
       }
 
-      await first({ type: 5, data: ephemeral ? { flags: EPHEMERAL } : {} });
+      await bot.respond(interaction, {
+        type: 5,
+        data: ephemeral ? { flags: EPHEMERAL } : {},
+      });
       state = 'deferred';
     },
     async followUp(body) {
@@ -214,10 +250,11 @@ export function slashResponder(
       await api.sendFollowup(appId, token, toMessage(body, true));
     },
     async modal(modal) {
-      if (state !== 'none' || !(await first({ type: 9, data: modal }))) {
+      if (state !== 'none') {
         throw new Error('showModal must be the first answer to a command');
       }
 
+      await bot.respond(interaction, { type: 9, data: modal });
       state = 'replied';
     },
   };
@@ -262,7 +299,10 @@ export function textResponder(bot: Bot, message: GuildMessageDto): Responder {
       }
     },
     async defer() {
-      await bot.rest.request('POST', `/channels/${message.channelId}/typing`);
+      await bot.rest.request(
+        'POST',
+        route`/channels/${message.channelId}/typing`,
+      );
     },
     followUp: (body) => post(body, false),
     async modal() {

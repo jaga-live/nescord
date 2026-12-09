@@ -1,4 +1,5 @@
 export { RestClient } from './rest-client';
+export { route } from './services/base.service';
 export type {
   RestClientOptions,
   RequestOptions,

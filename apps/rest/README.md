@@ -1,9 +1,10 @@
 # @nescord/rest
 
-Discord REST client and rate-limit proxy for [nescord](../../README.md), built on `@discordjs/rest`.
+Discord REST client and rate-limit proxy for [nescord](https://github.com/jaga-live/nescord#readme), built on `@discordjs/rest`.
 
 - `RestClient`: typed services (`message`, `member`, `channel`, `role`, `ban`, `guild`, `user`, `interaction`, `emoji`, `webhook`, `applicationCommand`) plus `request(method, route, options)` for any endpoint. Set `proxyUrl` to send calls through a `RestProxy`.
-- `RestProxy`: HTTP server in front of Discord. Run one so every bot process shares the same rate-limit buckets.
+- `RestProxy`: HTTP server in front of Discord. Run one so every bot process shares the same rate-limit buckets. Clients that use it don't retry on their own (the proxy does), so a slow request is never sent twice.
+- `route`: builds a path from ids, `` route`/channels/${id}/messages` ``, and throws when a value isn't a single path segment. Every service uses it.
 
 ```js
 const { RestClient, RestProxy } = require('@nescord/rest');

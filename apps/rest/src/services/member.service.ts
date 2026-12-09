@@ -4,7 +4,7 @@ import type {
   RESTGetAPIGuildMembersSearchResult,
   RESTPatchAPIGuildMemberResult,
 } from 'discord-api-types/v10';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 
 export interface UpdateMemberBody {
   /** `null` resets it. */
@@ -24,14 +24,14 @@ export interface UpdateMemberBody {
 export class MemberService extends BaseService {
   get(guildId: string, userId: string) {
     return this.$get<RESTGetAPIGuildMemberResult>(
-      `/guilds/${guildId}/members/${userId}`,
+      route`/guilds/${guildId}/members/${userId}`,
     );
   }
 
   /** Needs the Server Members intent. `limit` 1-1000 (default 1); page with `after`. */
   list(guildId: string, query?: { limit?: number; after?: string }) {
     return this.$get<RESTGetAPIGuildMembersResult>(
-      `/guilds/${guildId}/members`,
+      route`/guilds/${guildId}/members`,
       { query: { ...query } },
     );
   }
@@ -39,7 +39,7 @@ export class MemberService extends BaseService {
   /** Members whose username or nickname starts with `query`. */
   search(guildId: string, query: string, limit = 10) {
     return this.$get<RESTGetAPIGuildMembersSearchResult>(
-      `/guilds/${guildId}/members/search`,
+      route`/guilds/${guildId}/members/search`,
       { query: { query, limit } },
     );
   }
@@ -51,14 +51,14 @@ export class MemberService extends BaseService {
     reason?: string,
   ) {
     return this.$patch<RESTPatchAPIGuildMemberResult>(
-      `/guilds/${guildId}/members/${userId}`,
+      route`/guilds/${guildId}/members/${userId}`,
       body,
       { reason },
     );
   }
 
   kick(guildId: string, userId: string, reason?: string) {
-    return this.$delete<null>(`/guilds/${guildId}/members/${userId}`, {
+    return this.$delete<null>(route`/guilds/${guildId}/members/${userId}`, {
       reason,
     });
   }
@@ -85,7 +85,7 @@ export class MemberService extends BaseService {
 
   addRole(guildId: string, userId: string, roleId: string, reason?: string) {
     return this.$put<null>(
-      `/guilds/${guildId}/members/${userId}/roles/${roleId}`,
+      route`/guilds/${guildId}/members/${userId}/roles/${roleId}`,
       undefined,
       { reason },
     );
@@ -93,7 +93,7 @@ export class MemberService extends BaseService {
 
   removeRole(guildId: string, userId: string, roleId: string, reason?: string) {
     return this.$delete<null>(
-      `/guilds/${guildId}/members/${userId}/roles/${roleId}`,
+      route`/guilds/${guildId}/members/${userId}/roles/${roleId}`,
       { reason },
     );
   }

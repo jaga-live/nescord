@@ -66,8 +66,15 @@ export class Dispatcher {
   }
 
   private async handle(packet: GatewayPacket): Promise<void> {
-    const event = toEvent(packet);
     const meta: EventMeta = { shardId: packet.s, shardCount: packet.n ?? 1 };
+    // A payload the mapper cannot read still reaches `raw` handlers.
+    const event = await Promise.resolve()
+      .then(() => toEvent(packet))
+      .catch((err) => {
+        this.logger.error('event mapping failed', { t: packet.t, err });
+
+        return null;
+      });
 
     if (event) {
       await Promise.resolve()

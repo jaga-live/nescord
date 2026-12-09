@@ -26,7 +26,7 @@ export interface RedisCacheOptions {
   prefix?: string;
 }
 
-type Send = (args: string[]) => Promise<unknown>;
+export type Send = (args: string[]) => Promise<unknown>;
 
 // INCR keeps the value a JSON number, so get() still reads it.
 const INCREMENT_SCRIPT = `local by = tonumber(ARGV[2])
@@ -182,7 +182,7 @@ export function redis(options: RedisCacheOptions): StoreFactory {
     });
 }
 
-function commandSender(client: RedisClientLike): Send {
+export function commandSender(client: RedisClientLike): Send {
   const c = client as {
     call?: (command: string, ...args: string[]) => Promise<unknown>;
     sendCommand?: (args: string[]) => Promise<unknown>;

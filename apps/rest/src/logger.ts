@@ -9,17 +9,57 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 const PKG = 'nescord';
 
-function serializeError(err: unknown): Record<string, unknown> {
-  if (err instanceof Error) {
-    return {
-      name: err.name,
-      message: err.message,
-      stack: err.stack,
-      ...(err as unknown as Record<string, unknown>),
-    };
+function serializeError(err: unknown, depth = 0): Record<string, unknown> {
+  if (!(err instanceof Error)) {
+    return { value: String(err) };
   }
 
-  return { value: String(err) };
+  const out: Record<string, unknown> = {
+    name: err.name,
+    message: err.message,
+    stack: err.stack,
+  };
+
+  // Only plain values: an error can hold sockets, requests or itself.
+  for (const [key, value] of Object.entries(err)) {
+    if (
+      value === null ||
+      ['string', 'number', 'boolean', 'bigint'].includes(typeof value)
+    ) {
+      out[key] = value;
+    }
+  }
+
+  if (err.cause !== undefined && depth < 3) {
+    out.cause = serializeError(err.cause, depth + 1);
+  }
+
+  return out;
+}
+
+/** JSON that never throws: bigints become strings, repeated objects a marker. */
+function stringify(entry: Record<string, unknown>): string {
+  const seen = new WeakSet<object>();
+
+  return JSON.stringify(entry, (_key, value: unknown) => {
+    if (typeof value === 'bigint') {
+      return value.toString();
+    }
+
+    if (value instanceof Error) {
+      return serializeError(value);
+    }
+
+    if (typeof value === 'object' && value !== null) {
+      if (seen.has(value)) {
+        return '[Circular]';
+      }
+
+      seen.add(value);
+    }
+
+    return value;
+  });
 }
 
 function emit(level: LogLevel, message: string, args: unknown[]): void {
@@ -50,7 +90,7 @@ function emit(level: LogLevel, message: string, args: unknown[]): void {
     }
   }
 
-  const line = JSON.stringify(entry);
+  const line = stringify(entry);
 
   if (level === 'error') {
     process.stderr.write(line + '\n');

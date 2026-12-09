@@ -266,10 +266,9 @@ export async function syncCache(
     }
 
     case EventType.UserUpdate:
-      await Promise.all([
-        rememberUser(cache, data as Data<'userUpdate'>),
-        cache.users.forget('@me'),
-      ]);
+      // Discord sends it for the bot's own user only.
+      cache.users.rememberMe(data as Data<'userUpdate'>);
+      await rememberUser(cache, data as Data<'userUpdate'>);
 
       return;
   }

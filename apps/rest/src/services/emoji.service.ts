@@ -4,16 +4,18 @@ import type {
   RESTPatchAPIGuildEmojiResult,
   RESTPostAPIGuildEmojiResult,
 } from 'discord-api-types/v10';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 
 export class EmojiService extends BaseService {
   list(guildId: string) {
-    return this.$get<RESTGetAPIGuildEmojisResult>(`/guilds/${guildId}/emojis`);
+    return this.$get<RESTGetAPIGuildEmojisResult>(
+      route`/guilds/${guildId}/emojis`,
+    );
   }
 
   get(guildId: string, emojiId: string) {
     return this.$get<RESTGetAPIGuildEmojiResult>(
-      `/guilds/${guildId}/emojis/${emojiId}`,
+      route`/guilds/${guildId}/emojis/${emojiId}`,
     );
   }
 
@@ -24,7 +26,7 @@ export class EmojiService extends BaseService {
     reason?: string,
   ) {
     return this.$post<RESTPostAPIGuildEmojiResult>(
-      `/guilds/${guildId}/emojis`,
+      route`/guilds/${guildId}/emojis`,
       body,
       { reason },
     );
@@ -37,14 +39,14 @@ export class EmojiService extends BaseService {
     reason?: string,
   ) {
     return this.$patch<RESTPatchAPIGuildEmojiResult>(
-      `/guilds/${guildId}/emojis/${emojiId}`,
+      route`/guilds/${guildId}/emojis/${emojiId}`,
       body,
       { reason },
     );
   }
 
   delete(guildId: string, emojiId: string, reason?: string) {
-    return this.$delete<null>(`/guilds/${guildId}/emojis/${emojiId}`, {
+    return this.$delete<null>(route`/guilds/${guildId}/emojis/${emojiId}`, {
       reason,
     });
   }

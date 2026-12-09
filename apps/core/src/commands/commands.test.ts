@@ -1425,8 +1425,8 @@ function signer() {
 
   return {
     publicKey: raw.toString('hex'),
-    headers(body: string, key = privateKey) {
-      const timestamp = String(Date.now());
+    headers(body: string, key = privateKey, at = Date.now() / 1000) {
+      const timestamp = String(Math.floor(at));
 
       return {
         'x-signature-timestamp': timestamp,
@@ -1492,10 +1492,99 @@ test('HTTP interactions: signature, ping, answer in the response, auto-defer', a
     id: 'i2',
   })) as [number, any];
 
-  assert.deepEqual(late, { type: 5 });
+  assert.deepEqual(late, { type: 5, data: { flags: 64 } });
   await settle(bot);
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(calls.find((c) => c.method === 'PATCH')?.body.content, 'done');
+  await bot.stop();
+});
+
+test('HTTP interactions: old or repeated requests are refused; nescord acknowledges privately', async () => {
+  const keys = signer();
+  const pushed: unknown[] = [];
+  const endpoint = new InteractionEndpointClass(
+    { publicKey: keys.publicKey, deferAfter: 0 },
+    (packet) => void pushed.push(packet.d),
+    silent,
+  );
+  const post = (payload: object, at?: number) => {
+    const body = JSON.stringify(payload);
+
+    return endpoint.handle(keys.headers(body, undefined, at) as never, body);
+  };
+  const onMessage = { message: { id: 'm' } };
+  const privately = [200, { type: 5, data: { flags: 64 } }];
+
+  assert.deepEqual(
+    await post({ id: 'old', type: 2 }, Date.now() / 1000 - 600),
+    [401],
+  );
+  assert.deepEqual(await post({ id: 'c', type: 2 }), privately);
+  assert.deepEqual(await post({ id: 'c', type: 2 }), [400], 'replayed');
+  assert.deepEqual(await post({ id: 'f', type: 5 }), privately);
+  assert.deepEqual(await post({ id: 'g', type: 5, ...onMessage }), [
+    200,
+    { type: 6 },
+  ]);
+  assert.deepEqual(await post({ id: 'b', type: 3, ...onMessage }), [
+    200,
+    { type: 6 },
+  ]);
+  assert.deepEqual(await post({ id: 'a', type: 4 }), [
+    200,
+    { type: 8, data: { choices: [] } },
+  ]);
+  assert.equal(pushed.length, 5);
+});
+
+test('HTTP interactions: an answer after nescord acknowledged a click becomes an edit or a follow-up', async () => {
+  const keys = signer();
+  const bot = await startBot({
+    interactions: { publicKey: keys.publicKey, deferAfter: 0 },
+  });
+  const endpoint = (bot as any).interactionEndpoint as InteractionEndpoint;
+  const clicked = async (id: string) => {
+    const body = JSON.stringify({
+      ...interaction({}),
+      id,
+      type: 3,
+      message: { id: 'm1', channel_id: CHANNEL },
+      data: { custom_id: 'x', component_type: 2 },
+    });
+
+    assert.deepEqual(await endpoint.handle(keys.headers(body) as never, body), [
+      200,
+      { type: 6 },
+    ]);
+
+    return { id, token: 'tok', applicationId: 'app' };
+  };
+
+  assert.equal(
+    await bot.respond(await clicked('c1'), {
+      type: 7,
+      data: { content: 'updated' },
+    }),
+    'deferred',
+  );
+  await bot.respond(await clicked('c2'), {
+    type: 4,
+    data: { content: 'new' },
+  });
+  await assert.rejects(
+    bot.respond(await clicked('c3'), { type: 9, data: {} }),
+    /Too late for a type 9 answer/,
+  );
+
+  const webhook = calls
+    .filter((c) => c.path.startsWith('/webhooks/app/tok'))
+    .map((c) => [c.method, c.path, c.body?.content]);
+
+  assert.deepEqual(webhook, [
+    ['PATCH', '/webhooks/app/tok/messages/@original', 'updated'],
+    ['POST', '/webhooks/app/tok', 'new'],
+  ]);
+  assert.deepEqual(responses(), [], 'no callback request was made');
   await bot.stop();
 });
 

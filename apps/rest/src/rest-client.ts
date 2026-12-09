@@ -37,7 +37,10 @@ export interface RestClientOptions {
   proxyUrl?: string;
   /** The proxy's `secret`, sent with every request when `proxyUrl` is set. */
   proxySecret?: string;
-  /** Request timeout in ms. Default 15000. */
+  /**
+   * Request timeout in ms. Default 15000, or 60000 through a proxy, which may
+   * hold a request while it waits out a rate limit.
+   */
   timeout?: number;
   /** Extra `@discordjs/rest` options. */
   discord?: Partial<RESTOptions>;
@@ -64,9 +67,13 @@ export class RestClient {
   readonly applicationCommand: ApplicationCommandService;
 
   constructor(options: RestClientOptions) {
+    const proxied = Boolean(options.proxyUrl);
     const config: Partial<RESTOptions> = {
       version: '10',
-      timeout: options.timeout ?? 15_000,
+      timeout: options.timeout ?? (proxied ? 60_000 : 15_000),
+      // The proxy retries against Discord itself; retrying here as well would
+      // send a request that timed out or failed again, e.g. a message twice.
+      ...(proxied && { retries: 0 }),
       ...options.discord,
     };
 

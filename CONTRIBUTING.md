@@ -19,7 +19,7 @@ npm test            # Redis and MongoDB tests are skipped
 npm run test:stores # also runs them, against throwaway Docker containers on free ports
 ```
 
-`examples/bot` runs the packages against a real bot; see [examples/README.md](./examples/README.md).
+`examples/bot` runs the packages against a real bot; see [examples/README.md](./examples/README.md). Using an AI coding agent? Point it at [AGENTS.md](./AGENTS.md).
 
 ## Layout
 
@@ -39,7 +39,8 @@ npm run test:stores # also runs them, against throwaway Docker containers on fre
 - Workers hold no state: anything shared between replicas goes through a cache store. Keep caches and request bodies bounded.
 - A new cache store must pass `runCacheStoreConformance`.
 - Comment only where the code is not obvious.
-- Add a line to [CHANGELOG.md](./CHANGELOG.md) under "Unreleased" for anything a user would notice.
+- Update the guide in [`docs/`](./docs) for anything a user would notice. Docs describe what nescord does today; plans and ideas belong in an issue.
+- `examples/bot` uses every feature once: add yours there and to the table in `examples/README.md`.
 - Target the `development` branch.
 
 ## Licence

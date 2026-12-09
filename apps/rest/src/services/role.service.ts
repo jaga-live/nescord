@@ -3,7 +3,7 @@ import type {
   RESTPatchAPIGuildRoleResult,
   RESTPostAPIGuildRoleResult,
 } from 'discord-api-types/v10';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 
 export interface CreateRoleBody {
   name?: string;
@@ -21,12 +21,14 @@ export interface CreateRoleBody {
 
 export class RoleService extends BaseService {
   list(guildId: string) {
-    return this.$get<RESTGetAPIGuildRolesResult>(`/guilds/${guildId}/roles`);
+    return this.$get<RESTGetAPIGuildRolesResult>(
+      route`/guilds/${guildId}/roles`,
+    );
   }
 
   create(guildId: string, body: CreateRoleBody, reason?: string) {
     return this.$post<RESTPostAPIGuildRoleResult>(
-      `/guilds/${guildId}/roles`,
+      route`/guilds/${guildId}/roles`,
       body,
       { reason },
     );
@@ -34,14 +36,14 @@ export class RoleService extends BaseService {
 
   edit(guildId: string, roleId: string, body: CreateRoleBody, reason?: string) {
     return this.$patch<RESTPatchAPIGuildRoleResult>(
-      `/guilds/${guildId}/roles/${roleId}`,
+      route`/guilds/${guildId}/roles/${roleId}`,
       body,
       { reason },
     );
   }
 
   delete(guildId: string, roleId: string, reason?: string) {
-    return this.$delete<null>(`/guilds/${guildId}/roles/${roleId}`, {
+    return this.$delete<null>(route`/guilds/${guildId}/roles/${roleId}`, {
       reason,
     });
   }

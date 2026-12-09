@@ -7,7 +7,7 @@ import type {
   RESTPatchAPIGuildResult,
   RESTPutAPIGuildIncidentActionsResult,
 } from 'discord-api-types/v10';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 
 export interface AuditLogQuery {
   user_id?: string;
@@ -22,45 +22,49 @@ export interface AuditLogQuery {
 export class GuildService extends BaseService {
   /** `withCounts` adds approximate member and presence counts. */
   get(guildId: string, withCounts = true) {
-    return this.$get<RESTGetAPIGuildResult>(`/guilds/${guildId}`, {
+    return this.$get<RESTGetAPIGuildResult>(route`/guilds/${guildId}`, {
       query: { with_counts: withCounts },
     });
   }
 
   edit(guildId: string, body: Record<string, unknown>, reason?: string) {
-    return this.$patch<RESTPatchAPIGuildResult>(`/guilds/${guildId}`, body, {
-      reason,
-    });
+    return this.$patch<RESTPatchAPIGuildResult>(
+      route`/guilds/${guildId}`,
+      body,
+      {
+        reason,
+      },
+    );
   }
 
   /** The bot leaves the guild. */
   leave(guildId: string) {
-    return this.$delete<null>(`/users/@me/guilds/${guildId}`);
+    return this.$delete<null>(route`/users/@me/guilds/${guildId}`);
   }
 
   getAuditLogs(guildId: string, query?: AuditLogQuery) {
     return this.$get<RESTGetAPIAuditLogResult>(
-      `/guilds/${guildId}/audit-logs`,
+      route`/guilds/${guildId}/audit-logs`,
       { query: { ...query } },
     );
   }
 
   getInvites(guildId: string) {
     return this.$get<RESTGetAPIGuildInvitesResult>(
-      `/guilds/${guildId}/invites`,
+      route`/guilds/${guildId}/invites`,
     );
   }
 
   getVanityUrl(guildId: string) {
     return this.$get<RESTGetAPIGuildVanityUrlResult>(
-      `/guilds/${guildId}/vanity-url`,
+      route`/guilds/${guildId}/vanity-url`,
     );
   }
 
   /** A member's voice state; 404 when they are not in a voice channel. */
   getVoiceState(guildId: string, userId: string) {
     return this.$get<RESTGetAPIGuildVoiceStateUserResult>(
-      `/guilds/${guildId}/voice-states/${userId}`,
+      route`/guilds/${guildId}/voice-states/${userId}`,
     );
   }
 
@@ -73,7 +77,7 @@ export class GuildService extends BaseService {
     },
   ) {
     return this.$put<RESTPutAPIGuildIncidentActionsResult>(
-      `/guilds/${guildId}/incident-actions`,
+      route`/guilds/${guildId}/incident-actions`,
       {
         invites_disabled_until: options.invitesDisabledUntil ?? null,
         dms_disabled_until: options.dmsDisabledUntil ?? null,

@@ -60,6 +60,10 @@ function routes(method: string, path: string, body: any): [number, unknown] {
     }
   }
 
+  if (method === 'GET' && path === '/users/@me') {
+    return [200, { id: 'bot', username: 'bot' }];
+  }
+
   if (method === 'GET' && path === '/applications/@me') {
     return [200, { id: 'app', approximate_guild_count: 1234 }];
   }
@@ -124,6 +128,11 @@ after(() => new Promise<void>((resolve) => discord.close(() => resolve())));
 const count = (method: string, path: string) =>
   calls.filter((c) => c.method === method && c.path === path).length;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const counts = (forwarder: HttpForwarder) => {
+  const { sent, dropped, queued } = forwarder.stats();
+
+  return { sent, dropped, queued };
+};
 
 async function until(check: () => boolean, ms = 3000) {
   const end = Date.now() + ms;
@@ -369,7 +378,7 @@ test('split mode: gateway forwarder → worker handler → REST reply', async ()
 
   assert.equal(reply.body.content, 'pong');
   assert.equal(reply.body.message_reference.message_id, 'p1');
-  assert.deepEqual(forwarder.stats(), { sent: 1, dropped: 0, queued: 0 });
+  assert.deepEqual(counts(forwarder), { sent: 1, dropped: 0, queued: 0 });
 
   const intruder = new HttpForwarder({
     url: `http://127.0.0.1:${port}/events`,
@@ -412,7 +421,7 @@ test('forwarder retries until the worker comes up', async () => {
 
   await forwarder.flush();
   await until(() => seen.length === 1);
-  assert.deepEqual(forwarder.stats(), { sent: 1, dropped: 0, queued: 0 });
+  assert.deepEqual(counts(forwarder), { sent: 1, dropped: 0, queued: 0 });
   await b.stop();
 });
 
@@ -450,9 +459,9 @@ test('forwarder caps its buffer and drops the oldest packets', async () => {
     forwarder.push(message('g1', String(i)));
   }
 
-  assert.deepEqual(forwarder.stats(), { sent: 0, dropped: 3, queued: 5 });
+  assert.deepEqual(counts(forwarder), { sent: 0, dropped: 3, queued: 5 });
   await forwarder.flush();
-  assert.deepEqual(forwarder.stats(), { sent: 0, dropped: 8, queued: 0 });
+  assert.deepEqual(counts(forwarder), { sent: 0, dropped: 8, queued: 0 });
 });
 
 test('a failing handler does not stop later events', async () => {
@@ -475,6 +484,51 @@ test('a failing handler does not stop later events', async () => {
   await dispatcher.idle();
   assert.deepEqual(seen, ['after']);
   assert.equal(errors.length, 1);
+});
+
+test('raw handlers still get a packet the event mapper cannot read', async () => {
+  const errors: string[] = [];
+  const dispatcher = new Dispatcher(() => undefined, {
+    ...silent,
+    error: (m) => void errors.push(m),
+  });
+  const raw: string[] = [];
+  let mapped = 0;
+
+  dispatcher.on('raw', (packet) => void raw.push(packet.type));
+  dispatcher.on('messageCreate', () => void mapped++);
+  dispatcher.push({ t: 'MESSAGE_CREATE', s: 0, d: null });
+  await dispatcher.idle();
+  assert.deepEqual(raw, ['MESSAGE_CREATE']);
+  assert.equal(mapped, 0);
+  assert.deepEqual(errors, ['event mapping failed']);
+});
+
+test('the bot user is asked from Discord once and kept up to date', async () => {
+  const b = bot();
+  const before = count('GET', '/users/@me');
+  const users = await Promise.all([1, 2, 3, 4, 5].map(() => b.users.me()));
+
+  assert.deepEqual(
+    users.map((u) => u?.username),
+    ['bot', 'bot', 'bot', 'bot', 'bot'],
+  );
+  assert.equal(count('GET', '/users/@me') - before, 1);
+
+  const { dispatcher } = b as unknown as { dispatcher: Dispatcher };
+
+  dispatcher.push({
+    t: 'USER_UPDATE',
+    s: 0,
+    d: { id: 'bot', username: 'renamed' },
+  });
+  await dispatcher.idle();
+  assert.equal((await b.users.me())?.username, 'renamed');
+  assert.equal(count('GET', '/users/@me') - before, 1);
+
+  await b.users.me({ force: true });
+  assert.equal(count('GET', '/users/@me') - before, 2);
+  await b.stop();
 });
 
 test('gateway events update the cache before handlers run', async () => {

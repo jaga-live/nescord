@@ -5,7 +5,7 @@ import type {
   RESTPostAPICurrentUserCreateDMChannelResult,
 } from 'discord-api-types/v10';
 import type { RestRequest } from '../rest-client';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 import type { MessageService, SendMessageBody } from './message.service';
 
 export class UserService extends BaseService {
@@ -17,7 +17,7 @@ export class UserService extends BaseService {
   }
 
   get(userId: string) {
-    return this.$get<RESTGetAPIUserResult>(`/users/${userId}`);
+    return this.$get<RESTGetAPIUserResult>(route`/users/${userId}`);
   }
 
   /** The bot's own user. */

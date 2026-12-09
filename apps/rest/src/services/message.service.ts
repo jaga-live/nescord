@@ -6,7 +6,7 @@ import type {
   RESTPostAPIChannelMessageCrosspostResult,
   RESTPostAPIChannelMessageResult,
 } from 'discord-api-types/v10';
-import { BaseService } from './base.service';
+import { BaseService, route } from './base.service';
 
 /** Message body in Discord's snake_case shape. See https://discord.com/developers/docs/resources/message#create-message */
 export interface SendMessageBody {
@@ -35,7 +35,7 @@ export class MessageService extends BaseService {
   /** Mentions are blocked unless the body sets `allowed_mentions` itself. */
   send(channelId: string, body: SendMessageBody, files?: RawFile[]) {
     return this.$post<RESTPostAPIChannelMessageResult>(
-      `/channels/${channelId}/messages`,
+      route`/channels/${channelId}/messages`,
       { allowed_mentions: { parse: [] }, ...body },
       { files },
     );
@@ -43,35 +43,38 @@ export class MessageService extends BaseService {
 
   get(channelId: string, messageId: string) {
     return this.$get<RESTGetAPIChannelMessageResult>(
-      `/channels/${channelId}/messages/${messageId}`,
+      route`/channels/${channelId}/messages/${messageId}`,
     );
   }
 
   /** Newest first. */
   list(channelId: string, query?: ListMessagesQuery) {
     return this.$get<RESTGetAPIChannelMessagesResult>(
-      `/channels/${channelId}/messages`,
+      route`/channels/${channelId}/messages`,
       { query: { ...query } },
     );
   }
 
   edit(channelId: string, messageId: string, body: SendMessageBody) {
     return this.$patch<RESTPatchAPIChannelMessageResult>(
-      `/channels/${channelId}/messages/${messageId}`,
+      route`/channels/${channelId}/messages/${messageId}`,
       body,
     );
   }
 
   delete(channelId: string, messageId: string, reason?: string) {
-    return this.$delete<null>(`/channels/${channelId}/messages/${messageId}`, {
-      reason,
-    });
+    return this.$delete<null>(
+      route`/channels/${channelId}/messages/${messageId}`,
+      {
+        reason,
+      },
+    );
   }
 
   /** 2-100 messages, none older than two weeks. */
   bulkDelete(channelId: string, messageIds: string[], reason?: string) {
     return this.$post<null>(
-      `/channels/${channelId}/messages/bulk-delete`,
+      route`/channels/${channelId}/messages/bulk-delete`,
       { messages: messageIds },
       { reason },
     );
@@ -80,26 +83,26 @@ export class MessageService extends BaseService {
   /** `emoji` is a unicode emoji or `name:id` for a custom one. */
   react(channelId: string, messageId: string, emoji: string) {
     return this.$put<null>(
-      `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`,
+      route`/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`,
     );
   }
 
   unreact(channelId: string, messageId: string, emoji: string) {
     return this.$delete<null>(
-      `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`,
+      route`/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`,
     );
   }
 
   pin(channelId: string, messageId: string, reason?: string) {
     return this.$put<null>(
-      `/channels/${channelId}/pins/${messageId}`,
+      route`/channels/${channelId}/pins/${messageId}`,
       undefined,
       { reason },
     );
   }
 
   unpin(channelId: string, messageId: string, reason?: string) {
-    return this.$delete<null>(`/channels/${channelId}/pins/${messageId}`, {
+    return this.$delete<null>(route`/channels/${channelId}/pins/${messageId}`, {
       reason,
     });
   }
@@ -107,7 +110,7 @@ export class MessageService extends BaseService {
   /** Publishes a message in an announcement channel to its followers. */
   crosspost(channelId: string, messageId: string) {
     return this.$post<RESTPostAPIChannelMessageCrosspostResult>(
-      `/channels/${channelId}/messages/${messageId}/crosspost`,
+      route`/channels/${channelId}/messages/${messageId}/crosspost`,
     );
   }
 }

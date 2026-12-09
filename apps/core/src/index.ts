@@ -1,5 +1,27 @@
 export { Bot, createBot } from './bot';
-export type { BotOptions, BotRole, CommandsOptions, SplitOptions } from './bot';
+export type {
+  BotOptions,
+  BotRole,
+  CollectorsOptions,
+  CommandsOptions,
+  SplitOptions,
+} from './bot';
+export { Collectors, parseWaitId } from './collectors/collectors';
+export type {
+  AwaitComponentOptions,
+  AwaitMessageOptions,
+  AwaitModalOptions,
+  CollectOptions,
+  CollectorAnswer,
+  InteractionWait,
+} from './collectors/collectors';
+export { RedisBus } from './collectors/bus';
+export type {
+  BusMessage,
+  CollectorBus,
+  InteractionRef,
+  MessageWait,
+} from './collectors/bus';
 export {
   command,
   group,

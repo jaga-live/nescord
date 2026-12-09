@@ -414,6 +414,9 @@ export class CommandRouter {
     const command = leaf?.command ?? this.registry.byName(path[0]);
     const targetId = (t: Target) => (typeof t === 'string' ? t : t.id);
     const guild = base.guildId;
+    // undefined: the command's user, null: anyone.
+    const asker = (userId?: string | null) =>
+      userId === undefined ? base.user.id : (userId ?? undefined);
     const ctx: Ctx = {
       ...base,
       bot,
@@ -433,6 +436,15 @@ export class CommandRouter {
       defer: (o) => responder.defer(Boolean(o?.ephemeral)),
       followUp: (body) => responder.followUp(body),
       showModal: (modal) => responder.modal(modal),
+      awaitMessage: (o = {}) =>
+        bot.awaitMessage({
+          channelId: base.channelId,
+          ...o,
+          userId: asker(o.userId),
+        }),
+      awaitComponent: (o = {}) =>
+        bot.awaitComponent({ ...o, userId: asker(o.userId) }),
+      awaitModal: (o = {}) => bot.awaitModal({ ...o, userId: asker(o.userId) }),
       async hasPermission(permissions, channelId) {
         if (!guild) {
           return false;

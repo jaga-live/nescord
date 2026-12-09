@@ -135,6 +135,16 @@ export class RestProxy {
       delete headers.authorization;
     }
 
+    // A caller that gave up (timeout, shutdown) no longer waits in the queue,
+    // so its request is not sent to Discord after it stopped listening.
+    const abandoned = new AbortController();
+
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abandoned.abort();
+      }
+    });
+
     const response = await this.discord
       .queueRequest({
         method: (req.method ?? 'GET') as never,
@@ -144,8 +154,13 @@ export class RestProxy {
         query: url.searchParams,
         headers,
         auth: Boolean(this.options.token),
+        signal: abandoned.signal,
       })
       .catch((err: unknown) => err);
+
+    if (abandoned.signal.aborted) {
+      return;
+    }
 
     if (response instanceof DiscordAPIError || response instanceof HTTPError) {
       res.writeHead(response.status, { 'content-type': 'application/json' });

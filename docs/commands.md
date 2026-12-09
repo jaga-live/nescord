@@ -135,10 +135,12 @@ Answers:
 - `ctx.send(body)`: for text commands, a plain message in the channel instead of a reply; for slash, the same as `reply`.
 - `ctx.editReply(body)` changes the first answer, `ctx.deleteReply()` removes it, `ctx.followUp(body)` adds another.
 - `ctx.defer({ ephemeral })` shows "thinking…" for slash and typing for text. Or set `defer: true | 'ephemeral'` on a command, subcommand or `commands.defer` and nescord does it before `run`.
-- `ctx.showModal(modal)` opens a modal (slash only, as the first answer). The submit arrives as an `interactionCreate` event; answer it with `bot.respond(interaction, { type: 4, data })`.
+- `ctx.showModal(modal)` opens a modal (slash only, as the first answer). Get its submit with `ctx.awaitModal()` (see [Waiting for answers](./waiting-for-answers.md)) and answer it with `bot.respond(submit, { type: 4, data })`.
 - `run` may also return a string or message body instead of calling `reply`: `run: () => 'pong'`. It is sent only when nothing answered yet, and a sent message you return (it has an `id`) is not sent again.
 
 Bodies are a string or a message body plus `ephemeral` (slash only; text commands reply normally). Mentions are blocked unless you set `allowed_mentions`.
+
+Waiting: `ctx.awaitComponent()`, `ctx.awaitModal()` and `ctx.awaitMessage()` pause the command until the user clicks, submits or answers (see [Waiting for answers](./waiting-for-answers.md)).
 
 Also: `ctx.source` (`'slash' | 'text'`), `ctx.name`, `ctx.path`, `ctx.prefix` (what the user typed: `'!'`, `''`, the mention, or `'/'`), `ctx.command`, `ctx.category`, `ctx.meta` (see Metadata), `ctx.options`, `ctx.guildId`, `ctx.channelId`, `ctx.user`, `ctx.member`, `ctx.bot`, `ctx.replied`, `ctx.shardId`, `ctx.shardCount`, and the raw `ctx.interaction` or `ctx.message`.
 
@@ -302,12 +304,6 @@ NESCORD_COMMANDS_SYNC=off                        # default
 - A failed sync is logged and the bot keeps running.
 - `await bot.syncCommands('global')` does the same from a deploy script.
 
-## HTTP interactions
-
-Discord can post interactions to a URL instead of sending them over the gateway (the portal's Interactions Endpoint URL). Turn it on with `interactions: {}` and the `DISCORD_PUBLIC_KEY` env variable (or `interactions.publicKey`). The `all` role serves `POST /interactions` on `interactions.port` (default 3000); workers serve it next to `/events`, so your load balancer can send Discord straight to them. Discord's signature is checked on every request.
-
-Interactions then reach the same `interactionCreate` handlers and commands. The first answer goes back in the HTTP response; if nothing answers within `deferAfter` (2.5 s; must stay under 3 s), nescord acknowledges it so Discord doesn't fail it, and `ctx.reply` edits the original response instead. Outside commands, answer with `bot.respond(interaction, body)`, which works over both. HTTP interactions report shard 0.
-
 ## Running
 
 Commands run on workers (or the monolith) after the cache update for that event. Order: `before` hooks, permissions, options, cooldown, `defer`, `run`, `after`. A slow command doesn't delay other events. A command that throws is logged and answered with "Something went wrong." unless you set `onError`. Slash commands Discord still knows but the bot doesn't are answered "This command is no longer available."
@@ -329,6 +325,7 @@ export default subcommand({
 
 A handler that returns anything else (including nothing) counts as handled. If a handler itself throws, that is logged and nothing further runs.
 
-## Not yet
+## Next
 
-A router for buttons, selects and modals, collectors and paginators (next), autocomplete, user/message context-menu commands, localization, decorators (`@Command`, `@SubCommand({ permissions })`).
+- [Waiting for answers](./waiting-for-answers.md): `await` a button click, a modal or the user's next message inside a command.
+- [HTTP interactions](./http-interactions.md): receive commands on a URL instead of the gateway.
