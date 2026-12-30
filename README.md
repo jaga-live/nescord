@@ -2,7 +2,7 @@
 
 Write a Discord bot once. Run it as one process, or split it into gateway, worker and REST services when it grows, without changing your code.
 
-> Pre-1.0: APIs may change before the stable release.
+> **Pre-1.0.** APIs may change before the stable release. `@nescord/core` is not on npm yet, so [install it from source](#install).
 
 - **One codebase, any size.** `all` runs everything in one process. `gateway`, `worker` and `rest` run the same code as separate services, and you add worker replicas behind a load balancer.
 - **Discord's own data, typed.** Events and resources are Discord's fields in camelCase, typed from [`discord-api-types`](https://github.com/discordjs/discord-api-types).
@@ -12,13 +12,36 @@ Write a Discord bot once. Run it as one process, or split it into gateway, worke
 
 ## Install
 
-Needs Node.js 22 or newer.
+You need Node.js 22 or newer.
+
+Until the packages are published, build them from this repository:
 
 ```bash
-npm install @nescord/core
+git clone https://github.com/jaga-live/nescord.git
+cd nescord
+npm install
+npm run pack:rest
+npm run pack:ws
+npm run pack:core
+```
+
+Then, in your own project folder next to `nescord`:
+
+```bash
+npm install ../nescord/apps/rest/*.tgz ../nescord/apps/ws/*.tgz ../nescord/apps/core/*.tgz
 ```
 
 ## Quick start
+
+**1. Create the bot.** In the [Discord developer portal](https://discord.com/developers/applications), create an application and copy its token under **Bot**. On the same page, turn on **Server Members Intent** and **Message Content Intent**. Under **OAuth2 → URL Generator**, tick `bot` and `applications.commands`, then the **View Channels** and **Send Messages** permissions, and open the link to add the bot to a test server.
+
+**2. Save the token** in a file named `.env`, and keep that file out of git:
+
+```bash
+DISCORD_BOT_TOKEN=your-token
+```
+
+**3. Write `index.js`:**
 
 ```js
 const { createBot, command } = require('@nescord/core');
@@ -41,7 +64,25 @@ bot.on('guildMemberAdd', (member) => {
 bot.start();
 ```
 
-Turn on the **Server Members** and **Message Content** intents for your bot in the Discord developer portal, then run it: `!ping` works right away, and `NESCORD_COMMANDS_SYNC=guild:<your server id>` registers `/ping` in your server. [Getting started](./docs/getting-started.md) walks through every step.
+**4. Run it:**
+
+```bash
+node --env-file=.env index.js
+```
+
+Type `!ping` in your server and the bot answers `pong`.
+
+**5. Register the slash command** so `/ping` shows up too. Put your server id after `guild:`:
+
+```bash
+NESCORD_COMMANDS_SYNC=guild:123456789012345678 node --env-file=.env index.js
+```
+
+[Getting started](./docs/getting-started.md) explains each step, including command folders and stopping cleanly.
+
+## Grow into services
+
+The same `index.js` runs as separate processes. Set `NESCORD_ROLE` to `rest`, `worker` or `gateway`; the services also need a shared secret, a shared cache (Redis or MongoDB) and each other's addresses in your `createBot` options. [Split mode](./docs/split-mode.md) lists every setting.
 
 ## Guides
 
@@ -60,17 +101,25 @@ Read them in this order the first time:
 
 ## Example bot
 
-[`examples/bot`](./examples/bot) is a complete bot that uses every feature once. `npm start` runs it as one process and `npm run start:split` as three services. See [examples/README.md](./examples/README.md).
+[`examples/bot`](./examples/bot) is a complete bot that uses every feature once. In the cloned repository:
+
+```bash
+cp examples/bot/.env.example examples/bot/.env   # add your DISCORD_BOT_TOKEN
+npm install && npm run build
+npm start
+```
+
+`npm run start:split` runs it as three services and needs Redis. [examples/README.md](./examples/README.md) has the details.
 
 ## Packages
 
+Most bots only need `@nescord/core`.
+
 | Package | What it is |
 |---|---|
-| [`@nescord/core`](./apps/core) | `createBot`: events, resources, cache, commands. Includes the two below. |
-| [`@nescord/rest`](./apps/rest) | Discord REST client and a rate-limit proxy, on `@discordjs/rest` |
-| [`@nescord/ws`](./apps/ws) | Gateway connection and event forwarding, on `@discordjs/ws` |
-
-Most bots only install `@nescord/core`.
+| [`@nescord/core`](./apps/core/README.md) | `createBot`: events, resources, cache, commands. Includes the two below. |
+| [`@nescord/rest`](./apps/rest/README.md) | Discord REST client and a rate-limit proxy, on `@discordjs/rest` |
+| [`@nescord/ws`](./apps/ws/README.md) | Gateway connection and event forwarding, on `@discordjs/ws` |
 
 ## Contributing
 
