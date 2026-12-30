@@ -1,41 +1,13 @@
-import { Role } from 'discord.js';
+import type { APIRole } from 'discord-api-types/v10';
+import { camelize, type CamelCased } from './util';
 
-export class GuildRoleDto {
-  public id: string;
-  public name?: string;
-  public guildId?: string;
-  public color?: number;
-  public permissions?: string;
-  public position?: number;
-  public managed?: boolean;
-  public mentionable?: boolean;
-  public flags?: string;
-  public icon?: string;
-  public hoist?: boolean;
-  public createdAt?: Date;
+export type GuildRoleDto = CamelCased<APIRole> & { guildId: string };
 
-  constructor(role: Role) {
-    this.id = role.id;
-    this.name = role.name;
-    this.guildId = role.guild?.id;
-    this.color = role.color;
-    this.permissions = role.permissions?.bitfield?.toString();
-    this.position = role.position;
-    this.managed = role.managed;
-    this.mentionable = role.mentionable;
-    this.flags = role.flags?.bitfield?.toString();
-    this.icon = role.icon;
-    this.hoist = role.hoist;
-    this.createdAt = role.createdAt;
-  }
+export interface GuildRoleDeleteDto {
+  guildId: string;
+  roleId: string;
 }
 
-export class GuildRoleUpdateDto {
-  public oldRole: GuildRoleDto;
-  public newRole: GuildRoleDto;
-
-  constructor(oldRole: Role, newRole: Role) {
-    this.oldRole = new GuildRoleDto(oldRole);
-    this.newRole = new GuildRoleDto(newRole);
-  }
+export function toRole(role: APIRole, guildId: string): GuildRoleDto {
+  return { ...camelize(role), guildId };
 }

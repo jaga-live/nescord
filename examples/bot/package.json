@@ -1,0 +1,22 @@
+{
+  "name": "nescord-example-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Example bot: slash and text commands, events, cache and split mode",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.js",
+    "start:gateway": "NESCORD_ROLE=gateway NESCORD_SECRET=local-dev-only WORKER_URL=http://localhost:3000/events node --env-file-if-exists=.env index.js",
+    "start:worker": "NESCORD_ROLE=worker NESCORD_SECRET=local-dev-only REST_URL=http://localhost:8080 node --env-file-if-exists=.env index.js",
+    "start:rest": "NESCORD_ROLE=rest NESCORD_SECRET=local-dev-only node --env-file-if-exists=.env index.js",
+    "sync": "node --env-file-if-exists=.env sync-commands.js"
+  },
+  "dependencies": {
+    "@nescord/core": "^1.0.0-beta.1",
+    "redis": "^6.4.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

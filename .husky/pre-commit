@@ -1,0 +1,4 @@
+# Blocks the commit when lint or tests fail. Fix lint with: npm run lint:fix
+# Redis/MongoDB tests are skipped here; run npm run test:stores for those.
+npm run lint
+npm test
