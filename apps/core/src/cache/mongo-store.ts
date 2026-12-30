@@ -170,17 +170,18 @@ export class MongoStore implements CacheStore {
   }
 
   async increment(key: string, ttl: Duration, by = 1): Promise<CounterState> {
-    const now = new Date(this.now());
     const ttlMs = parseDuration(ttl);
+
+    await this.ensureIndex();
+
+    // Stamped after the index, so building it does not shorten the window.
+    const now = new Date(this.now());
     const mirror = { $set: { v: { $toString: '$c' } } };
     const live =
       ttlMs > 0
         ? { $gt: ['$exp', now] }
         : { $eq: [{ $type: '$exp' }, 'missing'] };
     const counted = { $and: [live, { $isNumber: '$c' }] };
-
-    await this.ensureIndex();
-
     const options = { returnDocument: 'after', projection: { c: 1, exp: 1 } };
     // Taking back never creates a counter: only a live one changes.
     const result = (await (by < 0
@@ -212,9 +213,10 @@ export class MongoStore implements CacheStore {
       return { count: 0, ttl: 0 };
     }
 
+    // Measured from the reply: a concurrent call with a later clock may have set `exp`.
     return {
       count: doc.c,
-      ttl: doc.exp ? Math.max(0, doc.exp.getTime() - now.getTime()) : 0,
+      ttl: doc.exp ? Math.max(0, doc.exp.getTime() - this.now()) : 0,
     };
   }
 
